@@ -66,6 +66,20 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+# Tools a HelperAgent may never have, whatever toolsets it is given: it
+# would recurse (helper_agent), change scheduled tasks (which run helpers),
+# or write memories that reach every future prompt from untrusted output.
+HELPER_FORBIDDEN_TOOLS = frozenset(
+    {
+        "helper_agent",
+        "add_scheduled_task",
+        "update_scheduled_task",
+        "remove_scheduled_task",
+        "save_memory",
+        "delete_memory",
+    }
+)
+
 # Tool modes the CLI and bot agents switch between with /ask, /yolo and
 # /readonly (any toolsets can be chosen with /toolset). Agents start in
 # DEFAULT_MODE, except the TUI, which starts in TUI_START_MODE.

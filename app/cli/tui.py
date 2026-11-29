@@ -97,7 +97,6 @@ LOCAL_COMMANDS = {
     "history": "Show recent messages of this conversation. Usage: /history [n]",
     "copy": "Copy the last reply to the clipboard.",
     "raw": "Toggle markdown rendering of replies.",
-    "yolo": "Toggle auto-approve for tool calls (also Shift+Tab).",
     "exit": "Quit.",
     "quit": "Quit.",
 }
@@ -840,13 +839,6 @@ class Tui:  # pylint: disable=too-many-instance-attributes,too-many-public-metho
         self.render_markdown = not self.render_markdown
         mode = "markdown" if self.render_markdown else "raw text"
         self.print(Text(f"Replies render as {mode} (new replies).", "dim"))
-
-    def _cmd_yolo(self, _args: str) -> None:
-        on = self.toggle_auto_approve()
-        msg = (
-            "Auto-approve on: tools run without asking." if on else "Auto-approve off."
-        )
-        self.print(Text(msg, "yellow" if on else "dim"))
 
     def _chat_messages(self) -> list[dict]:
         return [

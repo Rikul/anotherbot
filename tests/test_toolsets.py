@@ -286,3 +286,19 @@ def test_unconfigured_mcp_server_warns_once(caplog):
         toolset_specs("typo")
     warnings = [r for r in caplog.records if "isn't configured" in r.getMessage()]
     assert len(warnings) == 1 and "'scna'" in warnings[0].getMessage()
+
+
+@pytest.mark.parametrize(
+    "toolsets", [("all",), ("delegate",), ("memory",), ("schedule",)]
+)
+def test_helper_agent_refuses_forbidden_toolsets(toolsets):
+    with patch("app.core.agent.Client"), pytest.raises(ValueError, match="may not"):
+        HelperAgent(toolsets=toolsets)
+
+
+def test_helper_toolset_has_no_forbidden_tools():
+    from app.core.toolsets import HELPER_FORBIDDEN_TOOLS
+
+    assert not _HELPER_AGENT_TOOLS & HELPER_FORBIDDEN_TOOLS
+    with patch("app.core.agent.Client"):
+        HelperAgent(toolsets=("read_only", "web"))  # allowed
