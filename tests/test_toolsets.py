@@ -131,7 +131,7 @@ async def test_helper_agent_tool_rejects_unknown_toolset():
 
 
 # ---------------------------------------------------------------------------
-# Agent tool modes (/default, /yolo, /readonly, /toolset)
+# Agent tool modes (/ask, /yolo, /readonly, /toolset)
 # ---------------------------------------------------------------------------
 
 from app.channels.commands import build_command_registry  # noqa: E402
@@ -160,10 +160,10 @@ def mode_agent():
 
 
 def test_agents_default_to_every_tool(mode_agent):
-    assert DEFAULT_MODE == "default"
-    assert mode_agent.toolsets == AGENT_MODES["default"] == ("all",)
+    assert DEFAULT_MODE == "ask"
+    assert mode_agent.toolsets == AGENT_MODES["ask"] == ("all",)
     assert not mode_agent.auto_approve
-    assert mode_agent.mode_name() == "default"
+    assert mode_agent.mode_name() == "ask"
     mcp_spec = {"type": "function", "function": {"name": "srv__x"}}
     mgr = MagicMock()
     mgr.get_tool_specs.return_value = [mcp_spec]
@@ -185,7 +185,7 @@ def test_readonly_mode_has_no_writes_shell_web_or_mcp(mode_agent):
 def test_set_toolsets_rejects_unknown(mode_agent):
     with pytest.raises(ValueError):
         mode_agent.set_toolsets(("nope",))
-    assert mode_agent.toolsets == AGENT_MODES["default"]
+    assert mode_agent.toolsets == AGENT_MODES["ask"]
 
 
 @pytest.mark.asyncio
@@ -233,9 +233,9 @@ async def test_yolo_turns_prompts_off_and_other_modes_back_on(mode_agent):
     await registry.execute("readonly")
     assert not mode_agent.auto_approve
     await registry.execute("yolo")
-    await registry.execute("default")
+    await registry.execute("ask")
     assert mode_agent.toolsets == ("all",) and not mode_agent.auto_approve
-    assert mode_agent.mode_name() == "default"
+    assert mode_agent.mode_name() == "ask"
 
 
 def test_cli_dash_y_reads_as_yolo():
@@ -251,7 +251,7 @@ def test_cli_dash_y_reads_as_yolo():
 async def test_toolset_command(mode_agent):
     registry = build_command_registry(mode_agent)
     listing = await registry.execute("toolset")
-    assert "Current: default" in listing and "read_only —" in listing
+    assert "Current: ask" in listing and "read_only —" in listing
     assert (await registry.execute("toolset", "read_only, web")).startswith(
         "Tools: read_only+web"
     )

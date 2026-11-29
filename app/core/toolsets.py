@@ -66,11 +66,12 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
     ),
 }
 
-# Tool modes the CLI and bot agents switch between with /default, /yolo and
-# /readonly (any toolsets can be chosen with /toolset).
+# Tool modes the CLI and bot agents switch between with /ask, /yolo and
+# /readonly (any toolsets can be chosen with /toolset). Agents start in
+# DEFAULT_MODE, except the TUI, which starts in TUI_START_MODE.
 AGENT_MODES: dict[str, tuple[str, ...]] = {
     # Every tool; the CLI asks before running one (unless started with -y).
-    "default": ("all",),
+    "ask": ("all",),
     # Every tool and no permission prompts, like -y (bots never ask anyway).
     "yolo": ("all",),
     # Look, don't touch: read files and git, plan with todos, read memories
@@ -80,7 +81,10 @@ AGENT_MODES: dict[str, tuple[str, ...]] = {
 # Modes that turn the CLI's permission prompts off; every other mode turns
 # them back on.
 AUTO_APPROVE_MODES = frozenset({"yolo"})
-DEFAULT_MODE = "default"
+DEFAULT_MODE = "ask"
+# The interactive TUI starts read-only (unless run with -y): /ask or /yolo
+# to let it change things.
+TUI_START_MODE = "readonly"
 
 
 def mode_name(toolsets: tuple[str, ...], auto_approve: bool = False) -> str:

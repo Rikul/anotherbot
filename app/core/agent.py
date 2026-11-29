@@ -242,7 +242,7 @@ class Agent(ABC):
         # Set once this turn has read untrusted tool output (see _guard_core_save).
         self._untrusted_output_seen = False
         # The toolsets (toolsets.TOOLSETS) the model is given each turn; the
-        # CLI and bot switch them with /default, /yolo, /readonly, /toolset.
+        # CLI and bot switch them with /ask, /yolo, /readonly, /toolset.
         self.toolsets: tuple[str, ...] = AGENT_MODES[DEFAULT_MODE]
         # Names of the tools the model was given this turn; a call to any
         # other tool is refused. None (no turn yet) allows any tool.

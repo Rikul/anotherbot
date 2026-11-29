@@ -201,7 +201,7 @@ def _tools_reply(agent: ConversationAgent) -> str:
 
 
 def tool_mode_cmd(agent: ConversationAgent, mode: str) -> CommandHandler:
-    """Build ``/default``, ``/yolo`` or ``/readonly``: switch to that mode."""
+    """Build ``/ask``, ``/yolo`` or ``/readonly``: switch to that mode."""
 
     async def _mode(_args: str = "") -> str:
         agent.set_mode(mode)
@@ -455,9 +455,9 @@ def build_command_registry(
             "status", "Show bot status.", make_status_cmd(status_channel, agent)
         ),
         BotCommand(
-            "default",
-            "Every tool, asking before running one (the default).",
-            tool_mode_cmd(agent, "default"),
+            "ask",
+            "Every tool, asking before running one (the default; not the TUI).",
+            tool_mode_cmd(agent, "ask"),
         ),
         BotCommand(
             "yolo",
@@ -466,7 +466,7 @@ def build_command_registry(
         ),
         BotCommand(
             "readonly",
-            "Read-only tools: files, git, todos; no writes, shell, web or MCP; asks again.",
+            "Read-only tools: files, git, todos; no writes, shell, web or MCP (TUI default).",
             tool_mode_cmd(agent, "readonly"),
         ),
         BotCommand(

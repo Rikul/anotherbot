@@ -65,7 +65,7 @@ from rich.text import Text
 
 from .. import config
 from ..channels.commands import CommandRegistry, build_command_registry
-from ..core.toolsets import DEFAULT_MODE, mode_name
+from ..core.toolsets import DEFAULT_MODE, TUI_START_MODE, mode_name
 from ..channels.commands import skill_completions
 from ..core import runtime, tool_calls
 from ..infra import skills
@@ -181,6 +181,8 @@ class Tui:  # pylint: disable=too-many-instance-attributes,too-many-public-metho
         self.agent = CliAgent(
             max_iterations=max_iterations, auto_approve=auto_approve, ui=self
         )
+        if not auto_approve:  # -y means yolo: every tool, no prompts
+            self.agent.set_mode(TUI_START_MODE)
         self.registry: CommandRegistry = build_command_registry(self.agent)
         self.render_markdown = True
         self.last_reply = ""
@@ -401,21 +403,22 @@ class Tui:  # pylint: disable=too-many-instance-attributes,too-many-public-metho
         model = runtime.get("model", "?")
         conv_id = runtime.get("conversation_id", "—")
         conv_name = runtime.get("conversation_name", "")
-        approve = (
-            "<toolbar.warn>auto-approve</toolbar.warn>"
-            if self.agent.auto_approve
-            else "<toolbar.ok>ask before tools</toolbar.ok>"
+        # One part for the mode: the toolsets when not every tool (readonly),
+        # then whether tools run without asking.
+        tools = mode_name(self.agent.toolsets)
+        mode = (
+            [] if tools == DEFAULT_MODE else [f"<toolbar.ok>{_h(tools)}</toolbar.ok>"]
         )
+        if self.agent.auto_approve:
+            mode.append("<toolbar.warn>auto-approve</toolbar.warn>")
+        elif not mode:
+            mode.append("<toolbar.ok>ask before tools</toolbar.ok>")
         toks = self.session_tokens["in"] + self.session_tokens["out"]
         parts = [
             f" {_h(clean(model))}",
             f"#{conv_id} {_h(one_line(conv_name, 40))}",
-            approve,
+            " ".join(mode),
         ]
-        # Prompts are shown by `approve`; this names the tools when not all.
-        tools = mode_name(self.agent.toolsets)
-        if tools != DEFAULT_MODE:
-            parts.append(f"<toolbar.ok>tools: {_h(tools)}</toolbar.ok>")
         if toks:
             parts.append(f"{format_tokens(toks)} tok")
         if not self.render_markdown:
@@ -907,6 +910,14 @@ class Tui:  # pylint: disable=too-many-instance-attributes,too-many-public-metho
                 "dim",
             )
         )
+        if self.agent.mode_name() == "readonly":
+            self.print(
+                Text(
+                    "Read-only: no file writes, shell, web or MCP tools. "
+                    "/ask for every tool (asking first), /yolo for no prompts.",
+                    "dim",
+                )
+            )
 
     def _wheel_not_arrows(self) -> None:
         """Ask the terminal not to send the wheel as Up/Down keys (DEC 1007).
