@@ -74,8 +74,9 @@ AGENT_MODES: dict[str, tuple[str, ...]] = {
     "ask": ("all",),
     # Every tool and no permission prompts, like -y (bots never ask anyway).
     "yolo": ("all",),
-    # Look, don't touch: read files and git, plan with todos, read memories
-    # and scheduled tasks. No writes, shell, web or MCP tools.
+    # Look, don't touch: read files and git, read memories and scheduled
+    # tasks. No file writes, shell, web or MCP tools. The todo tools stay:
+    # they only change the agent's own in-memory plan for the conversation.
     "readonly": ("read_only", "utility", "todo", "memory_read", "schedule_read"),
 }
 # Modes that turn the CLI's permission prompts off; every other mode turns

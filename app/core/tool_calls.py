@@ -126,8 +126,29 @@ def toolset_specs(*names: str) -> list[dict]:
     if "*" in servers:
         return specs + mcp.mcp_manager.get_tool_specs()
     for server in servers:
-        specs.extend(mcp.mcp_manager.get_tools_for_server(server))
+        server_specs = mcp.mcp_manager.get_tools_for_server(server)
+        if not server_specs:
+            _warn_unconfigured_server(server)
+        specs.extend(server_specs)
     return specs
+
+
+# MCP server names in toolsets can't be checked at import (servers are only
+# known once mcp_servers.json is read), so a misspelled mcp:<server> would
+# silently give no tools. Warn once per name that no configured server has.
+_warned_servers: set[str] = set()
+
+
+def _warn_unconfigured_server(server: str) -> None:
+    configured = {s["name"] for s in mcp.mcp_manager.get_server_status()}
+    if server in configured or server in _warned_servers:
+        return
+    _warned_servers.add(server)
+    log.warning(
+        "Toolset names MCP server %r, which isn't configured (configured: %s)",
+        server,
+        ", ".join(sorted(configured)) or "none",
+    )
 
 
 # Check every toolset at import, so a typo fails at startup, not mid-turn.

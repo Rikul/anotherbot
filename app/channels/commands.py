@@ -222,13 +222,18 @@ def toolset_cmd(agent: ConversationAgent) -> CommandHandler:
                 + (", no permission prompts" if m in AUTO_APPROVE_MODES else "")
                 for m, sets in AGENT_MODES.items()
             ]
-            lines.append("Toolsets (/toolset <name> [name …]):")
+            lines.append("Toolsets (/toolset <name> [name …]; a mode name works too):")
             lines += [
                 f"  {n} — {', '.join(members)}" for n, members in TOOLSETS.items()
             ]
             return "\n".join(lines)
+        if len(names) == 1 and names[0] in AGENT_MODES:
+            agent.set_mode(names[0])  # /toolset readonly == /readonly
+            return _tools_reply(agent)
+        # A mode name among toolsets stands for its toolsets.
+        expanded = tuple(t for n in names for t in AGENT_MODES.get(n, (n,)))
         try:
-            agent.set_toolsets(names)
+            agent.set_toolsets(expanded)
         except ValueError as e:
             return f"{e}. See /toolset for the list."
         return _tools_reply(agent)
@@ -466,7 +471,8 @@ def build_command_registry(
         ),
         BotCommand(
             "readonly",
-            "Read-only tools: files, git, todos; no writes, shell, web or MCP (TUI default).",
+            "Read files and git, plus its own todo list; no file writes, shell, "
+            "web or MCP (TUI default).",
             tool_mode_cmd(agent, "readonly"),
         ),
         BotCommand(

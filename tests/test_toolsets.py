@@ -258,3 +258,31 @@ async def test_toolset_command(mode_agent):
     assert mode_agent.toolsets == ("read_only", "web")
     assert "Unknown toolset" in await registry.execute("toolset", "bogus")
     assert mode_agent.toolsets == ("read_only", "web")
+
+
+@pytest.mark.asyncio
+async def test_toolset_accepts_mode_names(mode_agent):
+    registry = build_command_registry(mode_agent)
+    await registry.execute("toolset", "yolo")
+    assert mode_agent.mode_name() == "yolo" and mode_agent.auto_approve
+    await registry.execute("toolset", "readonly")
+    assert mode_agent.toolsets == AGENT_MODES["readonly"]
+    assert not mode_agent.auto_approve
+    await registry.execute("toolset", "readonly web")
+    assert mode_agent.toolsets == (*AGENT_MODES["readonly"], "web")
+
+
+def test_unconfigured_mcp_server_warns_once(caplog):
+    mgr = MagicMock()
+    mgr.get_tools_for_server.return_value = []
+    mgr.get_server_status.return_value = [{"name": "scan"}]
+    with (
+        patch.dict(TOOLSETS, {"typo": ("mcp:scna",), "ok": ("mcp:scan",)}),
+        patch("app.core.mcp_manager.mcp_manager", mgr),
+        patch.object(tool_calls, "_warned_servers", set()),
+    ):
+        toolset_specs("ok")
+        toolset_specs("typo")
+        toolset_specs("typo")
+    warnings = [r for r in caplog.records if "isn't configured" in r.getMessage()]
+    assert len(warnings) == 1 and "'scna'" in warnings[0].getMessage()
