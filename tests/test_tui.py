@@ -815,3 +815,63 @@ def test_transcript_keeps_only_the_most_recent_blocks():
     assert "line 119" in text and "line 0\n" not in text
     assert len(tr.lines(40)) == len(tr.blocks)  # lines stay in step
     assert len(tr.lines(60)) == len(tr.blocks)  # and after a re-wrap
+
+
+# --- Tool modes ---------------------------------------------------------------
+
+
+def _toolbar_text(tui):
+    from prompt_toolkit.formatted_text import to_formatted_text
+
+    return "".join(t for _, t, *_ in to_formatted_text(tui._toolbar()))
+
+
+def test_tui_starts_read_only(tui):
+    from app.core.toolsets import AGENT_MODES
+
+    assert tui.agent.toolsets == AGENT_MODES["readonly"]
+    assert not tui.agent.auto_approve
+    bar = _toolbar_text(tui)
+    assert "readonly" in bar and "ask before tools" not in bar
+
+
+def test_tui_with_dash_y_starts_yolo():
+    console = Console(record=True, width=100, force_terminal=False)
+    with (
+        patch("app.core.agent.Client"),
+        patch("app.cli.cli_agent.ConversationStore") as store_cls,
+        patch("app.cli.cli_agent.MessageHistory"),
+    ):
+        store_cls.return_value.get_last.return_value = {"id": 1, "name": "x"}
+        store_cls.return_value.load_messages.return_value = []
+        t = Tui(console=console, history_file=None, auto_approve=True)
+    assert t.agent.mode_name() == "yolo"
+    assert "auto-approve" in _toolbar_text(t)
+
+
+@pytest.mark.asyncio
+async def test_tui_mode_commands_update_toolbar(tui):
+    await tui.registry.execute("ask")
+    assert "ask before tools" in _toolbar_text(tui)
+    await tui.registry.execute("yolo")
+    bar = _toolbar_text(tui)
+    assert "auto-approve" in bar and "readonly" not in bar
+
+
+def test_tui_header_explains_read_only(tui):
+    tui.show_conversation()
+    out = _out(tui)
+    assert "Read-only:" in out and "/ask" in out and "/yolo" in out
+    tui.agent.set_mode("ask")
+    tui.show_conversation()
+    assert "Read-only:" not in _out(tui)
+
+
+@pytest.mark.asyncio
+async def test_typed_yolo_gives_every_tool_from_readonly(tui):
+    assert tui.agent.mode_name() == "readonly"
+    await tui.handle_input("/yolo")
+    assert tui.agent.toolsets == ("all",) and tui.agent.auto_approve
+    assert tui.agent.mode_name() == "yolo"
+    await tui.handle_input("/readonly")
+    assert tui.agent.mode_name() == "readonly" and not tui.agent.auto_approve
