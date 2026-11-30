@@ -552,3 +552,31 @@ async def test_read_only_tools_skip_the_permission_prompt():
         assert await agent._check_permission("bash", {"command": "ls"}) is False
         assert await agent._check_permission("write_file", {}) is False
         assert ask.call_count == 2
+
+
+def test_sys_prompt_names_restricted_tool_mode():
+    from app.core.agent import get_default_sys_prompt
+
+    prompt = get_default_sys_prompt({"tool_mode": "readonly"})
+    assert "## Tool Mode: readonly" in prompt
+    assert "/ask" in prompt
+    assert "## Tool Mode" not in get_default_sys_prompt({})
+
+
+def test_restricted_mode_is_none_with_all_tools():
+    agent, _ = make_agent()
+    agent.set_mode("ask")
+    assert agent.restricted_mode() is None
+    agent.set_mode("readonly")
+    assert agent.restricted_mode() == "readonly"
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_passes_tool_mode_to_sys_prompt():
+    agent, _ = make_agent()
+    agent.set_mode("readonly")
+    with patch(
+        "app.cli.cli_agent.get_default_sys_prompt", return_value="sys"
+    ) as get_prompt:
+        await agent.agent_loop("Hello")
+    assert get_prompt.call_args.args[0]["tool_mode"] == "readonly"

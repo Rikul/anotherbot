@@ -65,7 +65,8 @@ def get_default_sys_prompt(context: dict | None = None) -> str:
 
     Args:
         context: optional ``channel``, ``conversation_id`` and
-            ``conversation_name`` to include.
+            ``conversation_name`` to include, and ``tool_mode``: the mode name
+            when the agent's tools are restricted (see ``_tool_mode_section``).
     """
     ctx = context or {}
     channel = ctx.get("channel", "cli")
@@ -99,11 +100,32 @@ def get_default_sys_prompt(context: dict | None = None) -> str:
 - Current Channel: {channel}{conv_line}
 """
 
+    sys_prompt += _tool_mode_section(ctx.get("tool_mode"))
     sys_prompt += skills_prompt_section()
     sys_prompt += _memories_section()
 
     log.info("Loaded system prompt: %s characters", len(sys_prompt))
     return sys_prompt
+
+
+def _tool_mode_section(mode: str | None) -> str:
+    """Tell the model its tools are restricted (e.g. ``readonly``).
+
+    Without this it may call a tool it isn't given this turn (one it used
+    earlier in the conversation, or ``bash``/``write_file`` from habit); some
+    providers then drop the call while parsing it and return an empty reply,
+    which ended the turn mid-task.
+    """
+    if not mode:
+        return ""
+    return f"""
+## Tool Mode: {mode}
+Only the tools in your tool list are available in this mode; tools used earlier \
+in this conversation may not be. Never call a tool that is not in your tool list. \
+If the request needs one (for example writing files, running commands or web \
+access), say what you would do and ask the user to switch modes: /ask (tools \
+with permission prompts) or /yolo (no prompts).
+"""
 
 
 def _memories_section() -> str:
@@ -277,6 +299,10 @@ class Agent(ABC):
     def mode_name(self) -> str:
         """This agent's mode name, or its toolsets joined by '+'."""
         return mode_name(self.toolsets, self.auto_approve)
+
+    def restricted_mode(self) -> str | None:
+        """This agent's mode name when its tools are restricted, else None."""
+        return None if "all" in self.toolsets else self.mode_name()
 
     def _trim_messages(self) -> None:
         if len(self.messages) > MAX_CONTEXT_MESSAGES:
