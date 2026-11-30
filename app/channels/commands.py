@@ -210,6 +210,21 @@ def tool_mode_cmd(agent: ConversationAgent, mode: str) -> CommandHandler:
     return _mode
 
 
+def _optional_tool_names() -> list[str]:
+    """Built-in tools marked ``optional`` and ``mcp:<server>`` for optional
+    MCP servers: left out of ``*``/``mcp:*``, so only on when named."""
+    # Lazy: tool_calls imports scheduled_tasks, which imports agent code (cycle).
+    from ..core.tool_calls import tool_registry  # pylint: disable=import-outside-toplevel
+
+    names = [n for n, t in tool_registry.items() if t.optional]
+    names += [
+        f"mcp:{s['name']}"
+        for s in mcp.mcp_manager.get_server_status()
+        if s.get("optional")
+    ]
+    return names
+
+
 def toolset_cmd(agent: ConversationAgent) -> CommandHandler:
     """Build ``/toolset [name …]``: show the toolsets, or use the named ones."""
 
@@ -222,10 +237,19 @@ def toolset_cmd(agent: ConversationAgent) -> CommandHandler:
                 + (", no permission prompts" if m in AUTO_APPROVE_MODES else "")
                 for m, sets in AGENT_MODES.items()
             ]
-            lines.append("Toolsets (/toolset <name> [name …]; a mode name works too):")
+            lines.append(
+                "Toolsets (/toolset <name> [name …]; a mode name works too; "
+                "* and mcp:* leave out optional tools):"
+            )
             lines += [
                 f"  {n} — {', '.join(members)}" for n, members in TOOLSETS.items()
             ]
+            optional = _optional_tool_names()
+            if optional:
+                lines.append(
+                    "Optional tools (add by name, e.g. /toolset all "
+                    f"{optional[0]}): {', '.join(optional)}"
+                )
             return "\n".join(lines)
         if len(names) == 1 and names[0] in AGENT_MODES:
             agent.set_mode(names[0])  # /toolset readonly == /readonly
@@ -574,6 +598,8 @@ def _mcp_server_status() -> str:
             status = "connected"
         else:
             status = "disconnected"
+        if s.get("optional"):
+            status += ", optional (only with mcp:" + s["name"] + ")"
         lines.append(
             f"  {s['name']} — {status}, {s['transport']} ({s['target']}), "
             f"{s['tool_count']} tool(s)"

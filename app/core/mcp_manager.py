@@ -127,15 +127,31 @@ class MCPManager:
             },
         }
 
-    def get_tool_specs(self) -> list[dict]:
-        """Return OpenAI tool specs for every discovered MCP tool (``server__tool`` names)."""
-        return list(self._specs.values())
+    def get_tool_specs(self, include_optional: bool = True) -> list[dict]:
+        """Return OpenAI tool specs for every discovered MCP tool (``server__tool`` names).
+
+        With ``include_optional=False``, leave out the tools of servers marked
+        ``"optional": true`` (the ``mcp:*`` wildcard; ``mcp:<server>`` still
+        gets them).
+        """
+        if include_optional:
+            return list(self._specs.values())
+        optional = {
+            f"{n}{self._SEP}"
+            for n, cfg in self._server_configs.items()
+            if cfg.get("optional")
+        }
+        return [
+            spec
+            for k, spec in self._specs.items()
+            if not any(k.startswith(prefix) for prefix in optional)
+        ]
 
     def get_server_status(self) -> list[dict]:
         """Return one status dict per configured server.
 
-        Keys: ``name``, ``connected``, ``disabled``, ``transport``, ``target``,
-        ``tool_count``.
+        Keys: ``name``, ``connected``, ``disabled``, ``optional``,
+        ``transport``, ``target``, ``tool_count``.
         """
         result = []
         for name, cfg in self._server_configs.items():
@@ -148,6 +164,7 @@ class MCPManager:
                     "name": name,
                     "connected": name in self._clients,
                     "disabled": bool(cfg.get("disabled")),
+                    "optional": bool(cfg.get("optional")),
                     "transport": transport,
                     "target": target,
                     "tool_count": tool_count,
