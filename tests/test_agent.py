@@ -119,6 +119,40 @@ async def test_agent_loop_raises_on_empty_choices():
         await agent.agent_loop("Hello")
 
 
+def _chat_returning(content):
+    return make_mock_client(content=content).chat.completions.create.return_value
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_retries_empty_reply():
+    """An empty reply (no text, no tool calls) is retried, not taken as the answer."""
+    agent, mock_client = make_agent()
+    mock_client.chat.completions.create = AsyncMock(
+        side_effect=[_chat_returning(""), _chat_returning("Done!")]
+    )
+    await agent.agent_loop("Hello")
+    assert mock_client.chat.completions.create.await_count == 2
+    assert agent.messages[-1]["content"] == "Done!"
+    # The empty reply is not sent back to the model.
+    second_call = mock_client.chat.completions.create.await_args_list[1]
+    assert not any(
+        m.get("role") == "assistant" and not m.get("content")
+        for m in second_call.kwargs["messages"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_gives_up_after_empty_reply_retries():
+    from app.core.agent import MAX_EMPTY_REPLY_RETRIES
+
+    agent, mock_client = make_agent()
+    mock_client.chat.completions.create = AsyncMock(return_value=_chat_returning(None))
+    await agent.agent_loop("Hello")
+    assert (
+        mock_client.chat.completions.create.await_count == MAX_EMPTY_REPLY_RETRIES + 1
+    )
+
+
 @pytest.mark.asyncio
 async def test_agent_loop_respects_max_iterations():
     with patch("app.core.agent.Client") as MockClient:

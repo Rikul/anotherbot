@@ -23,6 +23,12 @@ from . import runtime
 from .toolsets import AGENT_MODES, AUTO_APPROVE_MODES, DEFAULT_MODE, mode_name
 
 MAX_CONTEXT_MESSAGES = 1000
+# A reply with no text and no tool calls (finish_reason "stop") would end the
+# turn with nothing said, usually mid-task. Some providers return one when
+# they fail to parse the model's output (OpenRouter shows completion tokens
+# billed but 0 returned), so the call is repeated up to this many times per
+# turn before the empty reply is accepted.
+MAX_EMPTY_REPLY_RETRIES = 2
 
 # Tools whose output is the bot's own data, not outside content. Any other
 # tool (web, search, files, shell, MCP, helper agent, and search_memory or the
@@ -584,6 +590,7 @@ class Agent(ABC):
 
     async def _run_loop(self, messages: list, tool_specs: list) -> str:
         iteration = 0
+        empty_retries = 0
         assistant_message = None
         self._llm_calls = []
 
@@ -613,33 +620,23 @@ class Agent(ABC):
                 await self._on_no_choices()
                 continue
 
-            choice = chat.choices[0]
-            assistant_message = choice.message
-            finish_reason = getattr(choice, "finish_reason", None)
-            if not isinstance(finish_reason, str):
-                finish_reason = None
-
-            serialized = self._serialize_assistant_msg(assistant_message)
-            messages.append(serialized)
-            self._note_llm_call(
-                iteration,
-                model,
-                duration,
-                finish_reason=finish_reason,
-                usage=lambda: self._usage(chat),
+            assistant_message = chat.choices[0].message
+            serialized, finish_reason = self._record_llm_response(
+                chat, iteration, model, duration
             )
-            if tracing:
-                self.tracer.record(
-                    "llm_response",
-                    iteration=iteration,
-                    model=model,
-                    duration_s=round(duration, 3),
-                    finish_reason=finish_reason,
-                    usage=self._usage(chat),
-                    message=serialized,
-                )
+            # An empty reply to be retried isn't added to ``messages``: the
+            # request is sent again as it was.
+            retry = empty_retries < MAX_EMPTY_REPLY_RETRIES and (
+                self._is_empty_reply(assistant_message)
+            )
+            if retry:
+                empty_retries += 1
+            else:
+                messages.append(serialized)
 
-            if assistant_message.tool_calls is not None:
+            if retry:
+                self._note_empty_retry(iteration, finish_reason, empty_retries)
+            elif assistant_message.tool_calls:
                 await self._on_thinking(assistant_message.content)
                 await self._run_tool_calls(
                     assistant_message.tool_calls, messages, iteration
@@ -669,6 +666,52 @@ class Agent(ABC):
         if self.tracer.enabled():
             self.tracer.record("turn_end", iterations=iteration, final=final)
         return final
+
+    def _record_llm_response(
+        self, chat, iteration: int, model: str, duration: float
+    ) -> tuple[dict, str | None]:
+        """Add a model reply to ``_llm_calls`` and the trace.
+
+        Returns the serialized assistant message and the finish reason.
+        """
+        choice = chat.choices[0]
+        serialized = self._serialize_assistant_msg(choice.message)
+        finish = getattr(choice, "finish_reason", None)
+        if not isinstance(finish, str):
+            finish = None
+        self._note_llm_call(
+            iteration,
+            model,
+            duration,
+            finish_reason=finish,
+            usage=lambda: self._usage(chat),
+        )
+        if self.tracer.enabled():
+            self.tracer.record(
+                "llm_response",
+                iteration=iteration,
+                model=model,
+                duration_s=round(duration, 3),
+                finish_reason=finish,
+                usage=self._usage(chat),
+                message=serialized,
+            )
+        return serialized, finish
+
+    @staticmethod
+    def _is_empty_reply(message) -> bool:
+        """True for a reply with no tool calls and no text."""
+        return not message.tool_calls and not (message.content or "").strip()
+
+    def _note_empty_retry(self, iteration: int, finish_reason, retry: int) -> None:
+        log.warning(
+            "Empty reply (finish_reason=%r), retrying (attempt %s/%s)",
+            finish_reason,
+            retry,
+            MAX_EMPTY_REPLY_RETRIES,
+        )
+        if self.tracer.enabled():
+            self.tracer.record("empty_reply", iteration=iteration, retry=retry)
 
     def _note_llm_call(
         self, iteration: int, model: str, duration: float, *, usage=None, **extra
