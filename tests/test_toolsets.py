@@ -397,3 +397,21 @@ async def test_toolset_listing_shows_optional_tools(mode_agent):
     with patch.dict(tool_registry, {"nmap_scan": _optional_tool()}):
         listing = await registry.execute("toolset")
     assert "Optional tools" in listing and "nmap_scan" in listing
+
+
+def test_empty_mcp_server_name_raises():
+    with pytest.raises(ValueError, match="Missing MCP server name"):
+        resolve_toolset("all", "mcp:")
+    with patch.dict(TOOLSETS, {"bad": ("mcp:",)}):
+        with pytest.raises(ValueError, match="Missing MCP server name"):
+            resolve_toolset("bad")
+
+
+def test_unknown_server_with_wildcard_still_warns():
+    tool_calls._warned_servers.discard("typo")
+    with (
+        patch("app.core.mcp_manager.mcp_manager", _mcp_mgr()),
+        patch.object(tool_calls.log, "warning") as warning,
+    ):
+        toolset_specs("all", "mcp:typo")
+    assert any("typo" in str(c.args) for c in warning.call_args_list)

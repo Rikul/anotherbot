@@ -104,7 +104,9 @@ def resolve_toolset(*names: str) -> tuple[frozenset[str], tuple[str, ...]]:
             tools.update(n for n, t in tool_registry.items() if not t.optional)
         elif member.startswith(MCP_PREFIX):
             server = member[len(MCP_PREFIX) :]
-            if server and server not in servers:
+            if not server:
+                raise ValueError(f"Missing MCP server name in {member!r}")
+            if server not in servers:
                 servers.append(server)
         elif member in tool_registry:
             tools.add(member)
@@ -139,7 +141,7 @@ def toolset_specs(*names: str) -> list[dict]:
     if every_server:
         specs += mcp.mcp_manager.get_tool_specs(include_optional=False)
     for server in servers:
-        if server == "*" or (every_server and not _is_optional_server(server)):
+        if server == "*" or (every_server and _is_default_server(server)):
             continue  # already added with mcp:*
         server_specs = mcp.mcp_manager.get_tools_for_server(server)
         if not server_specs:
@@ -148,9 +150,11 @@ def toolset_specs(*names: str) -> list[dict]:
     return specs
 
 
-def _is_optional_server(server: str) -> bool:
+def _is_default_server(server: str) -> bool:
+    """True for a configured server that isn't optional (``mcp:*`` has its
+    tools). An unknown name is False, so it still reaches the warning."""
     return any(
-        s["name"] == server and s.get("optional")
+        s["name"] == server and not s.get("optional")
         for s in mcp.mcp_manager.get_server_status()
     )
 
