@@ -302,7 +302,8 @@ class Agent(ABC):
 
     def restricted_mode(self) -> str | None:
         """This agent's mode name when its tools are restricted, else None."""
-        return None if "all" in self.toolsets else self.mode_name()
+        # The tools only: whether prompts are on is no concern of the model's.
+        return None if "all" in self.toolsets else mode_name(self.toolsets)
 
     def _trim_messages(self) -> None:
         if len(self.messages) > MAX_CONTEXT_MESSAGES:

@@ -194,10 +194,13 @@ status_cmd = make_status_cmd()
 
 def _tools_reply(agent: ConversationAgent) -> str:
     count = len(agent.tool_specs())
-    prompts = ", no permission prompts" if agent.auto_approve else ""
-    return (
-        f"Tools: {agent.mode_name()} ({count} tools{prompts}), from the next message."
+    name = agent.mode_name()
+    prompts = (
+        ", no permission prompts"
+        if agent.auto_approve and "auto-approve" not in name
+        else ""
     )
+    return f"Tools: {name} ({count} tools{prompts}), from the next message."
 
 
 def tool_mode_cmd(agent: ConversationAgent, mode: str) -> CommandHandler:
