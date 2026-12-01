@@ -107,12 +107,18 @@ TUI_START_MODE = "readonly"
 
 def mode_name(toolsets: tuple[str, ...], auto_approve: bool = False) -> str:
     """The mode these toolsets (and prompt setting) are, or the toolsets
-    joined by '+'."""
+    joined by '+'; "+auto-approve" is added when prompts are off outside an
+    auto-approve mode (e.g. Shift+Tab in readonly), so it is never hidden."""
     toolsets = tuple(toolsets)
     for name, sets in AGENT_MODES.items():
         if toolsets == sets and auto_approve == (name in AUTO_APPROVE_MODES):
             return name
-    for name, sets in AGENT_MODES.items():
-        if toolsets == sets and name not in AUTO_APPROVE_MODES:
-            return name
-    return "+".join(toolsets)
+    base = next(
+        (
+            name
+            for name, sets in AGENT_MODES.items()
+            if toolsets == sets and name not in AUTO_APPROVE_MODES
+        ),
+        "+".join(toolsets),
+    )
+    return f"{base}+auto-approve" if auto_approve else base

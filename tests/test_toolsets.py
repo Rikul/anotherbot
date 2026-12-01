@@ -244,7 +244,7 @@ def test_cli_dash_y_reads_as_yolo():
     agent.auto_approve = True  # what CliAgent(auto_approve=True) sets
     assert agent.mode_name() == "yolo"
     agent.set_toolsets(AGENT_MODES["readonly"])
-    assert agent.mode_name() == "readonly"  # the TUI shows auto-approve itself
+    assert agent.mode_name() == "readonly+auto-approve"  # never hidden
 
 
 @pytest.mark.asyncio
@@ -415,3 +415,24 @@ def test_unknown_server_with_wildcard_still_warns():
     ):
         toolset_specs("all", "mcp:typo")
     assert any("typo" in str(c.args) for c in warning.call_args_list)
+
+
+@pytest.mark.asyncio
+async def test_status_shows_auto_approve_outside_yolo(mode_agent):
+    """Shift+Tab in readonly (or /toolset readonly after -y) turns prompts off
+    without leaving the mode: /status must say so."""
+    registry = build_command_registry(mode_agent)
+    await registry.execute("readonly")
+    mode_agent.auto_approve = True  # what Shift+Tab does
+    assert "Tools:        readonly+auto-approve" in await registry.execute("status")
+    assert mode_agent.restricted_mode() == "readonly"  # the prompt names tools only
+    mode_agent.set_toolsets(("read_only", "web"))
+    assert mode_agent.mode_name() == "read_only+web+auto-approve"
+    reply = await registry.execute("toolset", "readonly")  # a mode: prompts back on
+    assert "auto-approve" not in reply and not mode_agent.auto_approve
+    mode_agent.auto_approve = True
+    reply = await registry.execute("toolset", "read_only")
+    assert reply.startswith("Tools: read_only+auto-approve (")
+    assert "no permission prompts" not in reply  # said once, in the name
+    await registry.execute("yolo")
+    assert "Tools:        yolo\n" in await registry.execute("status")
