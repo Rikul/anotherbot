@@ -875,3 +875,9 @@ async def test_typed_yolo_gives_every_tool_from_readonly(tui):
     assert tui.agent.mode_name() == "yolo"
     await tui.handle_input("/readonly")
     assert tui.agent.mode_name() == "readonly" and not tui.agent.auto_approve
+
+
+def test_tui_header_explains_read_only_with_auto_approve(tui):
+    tui.agent.auto_approve = True  # Shift+Tab: still the read-only tools
+    tui.show_conversation()
+    assert "Read-only:" in _out(tui)

@@ -902,7 +902,7 @@ class Tui:  # pylint: disable=too-many-instance-attributes,too-many-public-metho
                 "dim",
             )
         )
-        if self.agent.mode_name() == "readonly":
+        if self.agent.restricted_mode() == "readonly":  # tools, not prompts
             self.print(
                 Text(
                     "Read-only: no file writes, shell, web or MCP tools. "
