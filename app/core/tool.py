@@ -39,6 +39,11 @@ class Tool(ABC):  # pylint: disable=too-few-public-methods  # interface: spec() 
     # program from it. The CLI runs them without a permission prompt.
     read_only: bool = False
 
+    # Optional tools are left out of the ``*`` wildcard (so out of the ``all``
+    # toolset and the ask/yolo modes). The model gets one only when a toolset
+    # names it, e.g. a ``security`` toolset enabled with /toolset.
+    optional: bool = False
+
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         if not callable(getattr(cls, "call", None)):

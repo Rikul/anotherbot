@@ -7,6 +7,9 @@ A toolset is a list of members, each one of:
 * every tool of one MCP server, prefixed with ``mcp:`` (``"mcp:nmap"``),
   resolved when the specs are built, since MCP servers connect at startup,
 * ``"*"`` (every built-in tool) or ``"mcp:*"`` (every MCP server's tools).
+  Both leave out optional tools (``Tool.optional``) and optional MCP servers
+  (``"optional": true`` in mcp_servers.json): those are only given when named,
+  by a toolset here or directly (``/toolset all nmap_scan`` / ``mcp:scanner``).
 
 Agents are given toolsets instead of hand-written tool lists, so a new agent
 role is a new entry here composed from existing groups, e.g. a security

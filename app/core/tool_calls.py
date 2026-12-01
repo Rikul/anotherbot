@@ -87,12 +87,33 @@ MCP_PREFIX = "mcp:"
 def resolve_toolset(*names: str) -> tuple[frozenset[str], tuple[str, ...]]:
     """Expand toolsets into (built-in tool names, MCP server names).
 
-    Each name is a toolset from ``TOOLSETS``. Raises ``ValueError`` for an
-    unknown toolset or tool, or a toolset that includes itself. The MCP
-    server ``"*"`` stands for every connected server.
+    Each name is a toolset from ``TOOLSETS``, or a single member: a built-in
+    tool name or ``mcp:<server>`` (so ``/toolset all nmap_scan`` turns one
+    optional tool on). Raises ``ValueError`` for an unknown toolset or tool,
+    or a toolset that includes itself. The MCP server ``"*"`` stands for
+    every connected server. Wildcards (``*`` and ``mcp:*``) leave out
+    optional tools and servers; naming one includes it.
     """
     tools: set[str] = set()
     servers: list[str] = []
+
+    def add(member: str, toolset: str | None, path: tuple[str, ...]) -> None:
+        if member.startswith("@"):
+            expand(member[1:], path)
+        elif member == "*":
+            tools.update(n for n, t in tool_registry.items() if not t.optional)
+        elif member.startswith(MCP_PREFIX):
+            server = member[len(MCP_PREFIX) :]
+            if not server:
+                raise ValueError(f"Missing MCP server name in {member!r}")
+            if server not in servers:
+                servers.append(server)
+        elif member in tool_registry:
+            tools.add(member)
+        elif toolset is None:
+            raise ValueError(f"Unknown toolset or tool: {member}")
+        else:
+            raise ValueError(f"Toolset {toolset}: unknown tool {member}")
 
     def expand(name: str, path: tuple[str, ...]) -> None:
         if name in path:
@@ -100,37 +121,42 @@ def resolve_toolset(*names: str) -> tuple[frozenset[str], tuple[str, ...]]:
         if name not in TOOLSETS:
             raise ValueError(f"Unknown toolset: {name}")
         for member in TOOLSETS[name]:
-            if member.startswith("@"):
-                expand(member[1:], (*path, name))
-            elif member == "*":
-                tools.update(tool_registry)
-            elif member.startswith(MCP_PREFIX):
-                server = member[len(MCP_PREFIX) :]
-                if server not in servers:
-                    servers.append(server)
-            elif member in tool_registry:
-                tools.add(member)
-            else:
-                raise ValueError(f"Toolset {name}: unknown tool {member}")
+            add(member, name, (*path, name))
 
     for name in names:
-        expand(name, ())
+        if name in TOOLSETS:
+            expand(name, ())
+        else:
+            add(name, None, ())
     return frozenset(tools), tuple(servers)
 
 
 def toolset_specs(*names: str) -> list[dict]:
     """Tool specs for the given toolsets: built-ins in registry order, then
-    the tools of any MCP servers they name (those connected right now)."""
+    the tools of any MCP servers they name (those connected right now).
+    ``mcp:*`` leaves out servers marked optional unless they are also named."""
     tools, servers = resolve_toolset(*names)
     specs = [tool.spec() for k, tool in tool_registry.items() if k in tools]
-    if "*" in servers:
-        return specs + mcp.mcp_manager.get_tool_specs()
+    every_server = "*" in servers
+    if every_server:
+        specs += mcp.mcp_manager.get_tool_specs(include_optional=False)
     for server in servers:
+        if server == "*" or (every_server and _is_default_server(server)):
+            continue  # already added with mcp:*
         server_specs = mcp.mcp_manager.get_tools_for_server(server)
         if not server_specs:
             _warn_unconfigured_server(server)
         specs.extend(server_specs)
     return specs
+
+
+def _is_default_server(server: str) -> bool:
+    """True for a configured server that isn't optional (``mcp:*`` has its
+    tools). An unknown name is False, so it still reaches the warning."""
+    return any(
+        s["name"] == server and not s.get("optional")
+        for s in mcp.mcp_manager.get_server_status()
+    )
 
 
 # MCP server names in toolsets can't be checked at import (servers are only
@@ -166,7 +192,8 @@ def is_read_only(tool_name: str) -> bool:
 
 
 def get_all_tool_specs() -> list[dict]:
-    """Built-in tool specs plus the specs of every connected MCP server's tools."""
+    """Built-in tool specs plus the specs of every connected MCP server's tools,
+    optional ones included."""
     return all_tool_specs + mcp.mcp_manager.get_tool_specs()
 
 

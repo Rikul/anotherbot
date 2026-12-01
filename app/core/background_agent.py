@@ -240,6 +240,7 @@ class BackgroundAgent(Agent):
                 "channel": self.channel_str,
                 "conversation_id": self.conversation_id,
                 "conversation_name": conv["name"] if conv else "New Conversation",
+                "tool_mode": self.restricted_mode(),
             }
         )
         system = (

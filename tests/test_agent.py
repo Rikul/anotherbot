@@ -119,6 +119,40 @@ async def test_agent_loop_raises_on_empty_choices():
         await agent.agent_loop("Hello")
 
 
+def _chat_returning(content):
+    return make_mock_client(content=content).chat.completions.create.return_value
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_retries_empty_reply():
+    """An empty reply (no text, no tool calls) is retried, not taken as the answer."""
+    agent, mock_client = make_agent()
+    mock_client.chat.completions.create = AsyncMock(
+        side_effect=[_chat_returning(""), _chat_returning("Done!")]
+    )
+    await agent.agent_loop("Hello")
+    assert mock_client.chat.completions.create.await_count == 2
+    assert agent.messages[-1]["content"] == "Done!"
+    # The empty reply is not sent back to the model.
+    second_call = mock_client.chat.completions.create.await_args_list[1]
+    assert not any(
+        m.get("role") == "assistant" and not m.get("content")
+        for m in second_call.kwargs["messages"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_gives_up_after_empty_reply_retries():
+    from app.core.agent import MAX_EMPTY_REPLY_RETRIES
+
+    agent, mock_client = make_agent()
+    mock_client.chat.completions.create = AsyncMock(return_value=_chat_returning(None))
+    await agent.agent_loop("Hello")
+    assert (
+        mock_client.chat.completions.create.await_count == MAX_EMPTY_REPLY_RETRIES + 1
+    )
+
+
 @pytest.mark.asyncio
 async def test_agent_loop_respects_max_iterations():
     with patch("app.core.agent.Client") as MockClient:
@@ -518,3 +552,31 @@ async def test_read_only_tools_skip_the_permission_prompt():
         assert await agent._check_permission("bash", {"command": "ls"}) is False
         assert await agent._check_permission("write_file", {}) is False
         assert ask.call_count == 2
+
+
+def test_sys_prompt_names_restricted_tool_mode():
+    from app.core.agent import get_default_sys_prompt
+
+    prompt = get_default_sys_prompt({"tool_mode": "readonly"})
+    assert "## Tool Mode: readonly" in prompt
+    assert "/ask" in prompt
+    assert "## Tool Mode" not in get_default_sys_prompt({})
+
+
+def test_restricted_mode_is_none_with_all_tools():
+    agent, _ = make_agent()
+    agent.set_mode("ask")
+    assert agent.restricted_mode() is None
+    agent.set_mode("readonly")
+    assert agent.restricted_mode() == "readonly"
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_passes_tool_mode_to_sys_prompt():
+    agent, _ = make_agent()
+    agent.set_mode("readonly")
+    with patch(
+        "app.cli.cli_agent.get_default_sys_prompt", return_value="sys"
+    ) as get_prompt:
+        await agent.agent_loop("Hello")
+    assert get_prompt.call_args.args[0]["tool_mode"] == "readonly"

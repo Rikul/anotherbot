@@ -250,6 +250,7 @@ Each server entry supports one of two transport types:
 | `env` | no | Extra environment variables for the subprocess |
 | `url` | one of | SSE/HTTP endpoint URL (remote transport) |
 | `disabled` | no | Set to `true` to skip this server at startup |
+| `optional` | no | Set to `true` to connect the server but leave its tools out of the default tool list; turn them on with `/toolset all mcp:<name>` or a toolset that names `mcp:<name>` |
 
 To enable only a subset of servers, add `"disabled": true` to those you want to skip:
 

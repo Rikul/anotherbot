@@ -302,3 +302,116 @@ def test_helper_toolset_has_no_forbidden_tools():
     assert not _HELPER_AGENT_TOOLS & HELPER_FORBIDDEN_TOOLS
     with patch("app.core.agent.Client"):
         HelperAgent(toolsets=("read_only", "web"))  # allowed
+
+
+# --- optional tools --------------------------------------------------------
+
+
+def _optional_tool(name="nmap_scan"):
+    from app.core.tool import Tool
+
+    class OptionalTool(Tool):
+        optional = True
+        call = staticmethod(lambda: "ok")
+
+        @staticmethod
+        def spec():
+            return {"type": "function", "function": {"name": name}}
+
+    return OptionalTool
+
+
+def test_optional_tool_left_out_of_wildcard():
+    with patch.dict(tool_registry, {"nmap_scan": _optional_tool()}):
+        assert "nmap_scan" not in resolve_toolset("all")[0]
+        assert "nmap_scan" not in _names(toolset_specs("all"))
+
+
+def test_optional_tool_included_when_a_toolset_names_it():
+    with (
+        patch.dict(tool_registry, {"nmap_scan": _optional_tool()}),
+        patch.dict(TOOLSETS, {"security": ("@read_only", "nmap_scan")}),
+    ):
+        assert "nmap_scan" in resolve_toolset("all", "security")[0]
+        assert "nmap_scan" in _names(toolset_specs("security"))
+
+
+def test_bare_tool_name_enables_one_tool():
+    with patch.dict(tool_registry, {"nmap_scan": _optional_tool()}):
+        tools, _ = resolve_toolset("all", "nmap_scan")
+        assert "nmap_scan" in tools and "bash" in tools
+    with pytest.raises(ValueError, match="Unknown toolset or tool: nope"):
+        resolve_toolset("all", "nope")
+
+
+def test_bare_mcp_server_name_is_a_member():
+    assert resolve_toolset("read_only", "mcp:scan")[1] == ("scan",)
+
+
+def _mcp_mgr(optional_servers=("scan",)):
+    from app.core.mcp_manager import MCPManager
+
+    mgr = MCPManager()
+    mgr._server_configs = {
+        "scan": {"command": "x", "optional": "scan" in optional_servers},
+        "time": {"command": "y"},
+    }
+    for key in ("scan__ports", "time__now"):
+        mgr._specs[key] = {"type": "function", "function": {"name": key}}
+    return mgr
+
+
+def test_optional_mcp_server_left_out_of_mcp_wildcard():
+    with patch("app.core.mcp_manager.mcp_manager", _mcp_mgr()):
+        assert _names(toolset_specs("all")) >= {"time__now"}
+        assert "scan__ports" not in _names(toolset_specs("all"))
+        names = [s["function"]["name"] for s in toolset_specs("all", "mcp:scan")]
+    assert names.count("scan__ports") == 1 and names.count("time__now") == 1
+
+
+def test_named_non_optional_server_not_duplicated_with_wildcard():
+    with patch("app.core.mcp_manager.mcp_manager", _mcp_mgr(optional_servers=())):
+        names = [s["function"]["name"] for s in toolset_specs("all", "mcp:time")]
+    assert names.count("time__now") == 1 and names.count("scan__ports") == 1
+
+
+def test_mcp_status_marks_optional_server():
+    mgr = _mcp_mgr()
+    status = {s["name"]: s["optional"] for s in mgr.get_server_status()}
+    assert status == {"scan": True, "time": False}
+    assert _names(mgr.get_tool_specs()) == {"scan__ports", "time__now"}
+
+
+@pytest.mark.asyncio
+async def test_toolset_command_enables_one_optional_tool(mode_agent):
+    registry = build_command_registry(mode_agent)
+    with patch.dict(tool_registry, {"nmap_scan": _optional_tool()}):
+        reply = await registry.execute("toolset", "all nmap_scan")
+        assert reply.startswith("Tools: all+nmap_scan")
+        assert "nmap_scan" in _names(mode_agent.tool_specs())
+
+
+@pytest.mark.asyncio
+async def test_toolset_listing_shows_optional_tools(mode_agent):
+    registry = build_command_registry(mode_agent)
+    with patch.dict(tool_registry, {"nmap_scan": _optional_tool()}):
+        listing = await registry.execute("toolset")
+    assert "Optional tools" in listing and "nmap_scan" in listing
+
+
+def test_empty_mcp_server_name_raises():
+    with pytest.raises(ValueError, match="Missing MCP server name"):
+        resolve_toolset("all", "mcp:")
+    with patch.dict(TOOLSETS, {"bad": ("mcp:",)}):
+        with pytest.raises(ValueError, match="Missing MCP server name"):
+            resolve_toolset("bad")
+
+
+def test_unknown_server_with_wildcard_still_warns():
+    tool_calls._warned_servers.discard("typo")
+    with (
+        patch("app.core.mcp_manager.mcp_manager", _mcp_mgr()),
+        patch.object(tool_calls.log, "warning") as warning,
+    ):
+        toolset_specs("all", "mcp:typo")
+    assert any("typo" in str(c.args) for c in warning.call_args_list)
