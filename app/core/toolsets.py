@@ -99,6 +99,8 @@ AGENT_MODES: dict[str, tuple[str, ...]] = {
 # Modes that turn the CLI's permission prompts off; every other mode turns
 # them back on.
 AUTO_APPROVE_MODES = frozenset({"yolo"})
+# Modes that only differ for an agent that can ask before running a tool.
+PROMPTING_MODES = frozenset({"ask"})
 DEFAULT_MODE = "ask"
 # The interactive TUI starts read-only (unless run with -y): /ask or /yolo
 # to let it change things.

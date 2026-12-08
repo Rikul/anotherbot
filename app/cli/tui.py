@@ -64,7 +64,12 @@ from rich.rule import Rule
 from rich.text import Text
 
 from .. import config
-from ..channels.commands import CommandRegistry, build_command_registry
+from ..channels.commands import (
+    BotCommand,
+    CommandRegistry,
+    answered_elsewhere,
+    build_command_registry,
+)
 from ..core.toolsets import DEFAULT_MODE, TUI_START_MODE, mode_name
 from ..channels.commands import skill_completions
 from ..core import runtime, tool_calls
@@ -182,7 +187,13 @@ class Tui:  # pylint: disable=too-many-instance-attributes,too-many-public-metho
         )
         if not auto_approve:  # -y means yolo: every tool, no prompts
             self.agent.set_mode(TUI_START_MODE)
-        self.registry: CommandRegistry = build_command_registry(self.agent)
+        self.registry: CommandRegistry = build_command_registry(
+            self.agent,
+            extra=tuple(  # listed here; run_command answers them first
+                BotCommand(name, description, answered_elsewhere)
+                for name, description in LOCAL_COMMANDS.items()
+            ),
+        )
         self.render_markdown = True
         self.last_reply = ""
         self.allowed_tools: set[str] = set()
@@ -279,7 +290,6 @@ class Tui:  # pylint: disable=too-many-instance-attributes,too-many-public-metho
 
     def _command_list(self) -> list[tuple[str, str]]:
         cmds = {c.name: c.description for c in self.registry.list()}
-        cmds.update(LOCAL_COMMANDS)
         for name, description in skill_completions(self.registry):
             cmds.setdefault(name, description)
         return sorted(cmds.items())
@@ -795,8 +805,6 @@ class Tui:  # pylint: disable=too-many-instance-attributes,too-many-public-metho
         if result is None:
             self.print(Text(f"Unknown command: /{clean(name)}  (try /help)", "red"))
             return True
-        if name == "help":
-            result += "\n" + "\n".join(f"/{n} — {d}" for n, d in LOCAL_COMMANDS.items())
         if self.agent.conversation_id != before:
             # Switched conversations: show the new one from the top.
             self.transcript.clear()

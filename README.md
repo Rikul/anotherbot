@@ -195,7 +195,7 @@ DISCORD_ALLOW_FROM=                  # comma-separated user IDs; empty = allow a
 
 Each channel gets its own message queue and agent. Scheduled task results are delivered to the channel the task was created from; if no context is available, the Discord bot owner is DM'd.
 
-**Bot commands:** `/help` — list all commands; `/model [name]` — get or set the model; `/status` — show uptime and current conversation; `/stop` — stop the running turn; `/restart` — restart the bot to load new code (waits for running turns to finish); `/whoami` — show your user ID (Telegram only); `/list`, `/new`, `/load <id>`, `/fork [id]`, `/rename <id> <name>`, `/export [id]`, `/delete <id>` — manage conversation history. `/list` shows only the current channel's conversations; `/load`, `/fork`, `/rename`, `/export` and `/delete` accept any conversation ID, including ones from other channels (`/delete` refuses a conversation another channel currently has open).
+**Bot commands:** `/help` — list all commands; `/model [name]` — get or set the model; `/status` — show uptime and current conversation; `/stop` — stop the running turn; `/restart` — restart the bot to load new code (waits for running turns to finish); `/whoami` — show your ID on this channel; `/yolo` and `/readonly` — all tools or read-only tools (bots run tools without asking, so `/ask` is CLI-only); `/list`, `/new`, `/load <id>`, `/fork [id]`, `/rename <id> <name>`, `/export [id]`, `/delete <id>` — manage conversation history. `/list` shows only the current channel's conversations; `/load`, `/fork`, `/rename`, `/export` and `/delete` accept any conversation ID, including ones from other channels (`/delete` refuses a conversation another channel currently has open).
 
 ### Scheduled Tasks
 

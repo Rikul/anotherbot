@@ -13,7 +13,7 @@ from .agent import Agent, MAX_CONTEXT_MESSAGES, get_default_sys_prompt
 from ..infra.message_history import MessageHistory
 from ..infra.conversations import ConversationStore
 from . import runtime
-from ..channels.commands import BotCommand, build_command_registry
+from ..channels.commands import BotCommand, answered_elsewhere, build_command_registry
 from ..tools.todo import init_task_todos
 from ..infra import restart, skills
 
@@ -74,6 +74,10 @@ class BackgroundAgent(Agent):
                     "restart",
                     "Restart the bot, loading the latest code.",
                     self._restart_cmd,
+                ),
+                # Listed here; each channel answers it, needing the sender.
+                BotCommand(
+                    "whoami", "Show your ID on this channel.", answered_elsewhere
                 ),
             ),
         )
@@ -241,6 +245,7 @@ class BackgroundAgent(Agent):
                 "conversation_id": self.conversation_id,
                 "conversation_name": conv["name"] if conv else "New Conversation",
                 "tool_mode": self.restricted_mode(),
+                "can_prompt": self.prompts_for_tools,
             }
         )
         system = (

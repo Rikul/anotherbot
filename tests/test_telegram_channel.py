@@ -242,7 +242,7 @@ def test_bot_commands_lists_commands_whoami_and_valid_skills(monkeypatch):
     from app.channels.telegram import bot_commands
 
     _skill(monkeypatch, "planning", "code-review", "status")
-    commands = bot_commands(_registry("status", "help"))
+    commands = bot_commands(_registry("status", "help", "whoami"))
 
     # status: the command shadows the skill.
     assert [c.command for c in commands] == [
@@ -303,7 +303,7 @@ def test_bot_commands_leaves_out_a_name_too_long_for_telegram(monkeypatch):
 
     _skill(monkeypatch, "a-" + "b" * 27, "a-" + "b" * 28)  # 32 and 33 with tg_
     commands = bot_commands(_registry())
-    assert [c.command for c in commands] == ["whoami", "tg_a_" + "b" * 27]
+    assert [c.command for c in commands] == ["tg_a_" + "b" * 27]
 
 
 def test_bot_commands_stays_within_telegrams_limit(monkeypatch):
@@ -345,7 +345,7 @@ async def test_publish_clears_narrower_scopes_before_setting_the_menu(monkeypatc
     assert BotCommandScopeChat(42) in scopes
     assert [c[0] for c in calls.mock_calls][-1] == "set"  # after every delete
     sent = calls.set.call_args.args[0]
-    assert [c.command for c in sent] == ["help", "whoami"]
+    assert [c.command for c in sent] == ["help"]
 
 
 @pytest.mark.asyncio

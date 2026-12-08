@@ -60,13 +60,12 @@ def _menu_description(description: str) -> str:
 
 
 def bot_commands(registry: CommandRegistry) -> list[BotCommand]:
-    """The command menu: registered commands, ``/whoami``, then skills.
+    """The command menu: registered commands, then skills.
 
     A name too long for Telegram is left out (it still works when typed).
     """
     entries = [(c.name, c.description) for c in registry.list()]
-    entries.append(("whoami", "Show your Telegram user ID."))
-    entries += [(n, d) for n, d in skill_completions(registry) if n != "whoami"]
+    entries += skill_completions(registry)
     commands = [
         BotCommand(_menu_name(name), _menu_description(description) or _NO_DESCRIPTION)
         for name, description in entries

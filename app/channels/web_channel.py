@@ -324,6 +324,7 @@ class WebChannel(Channel):
         cmds = [
             {"name": c.name, "description": c.description}
             for c in (self.commands.list() if self.commands else [])
+            if c.name != "whoami"  # described for this channel below
         ]
         if self.commands:
             cmds += [

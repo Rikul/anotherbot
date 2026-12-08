@@ -134,6 +134,7 @@ async def test_helper_agent_tool_rejects_unknown_toolset():
 # Agent tool modes (/ask, /yolo, /readonly, /toolset)
 # ---------------------------------------------------------------------------
 
+from app.channels.channel import ChannelType  # noqa: E402
 from app.channels.commands import build_command_registry  # noqa: E402
 from app.core.agent import Agent  # noqa: E402
 from app.core.toolsets import AGENT_MODES, DEFAULT_MODE, mode_name  # noqa: E402
@@ -143,6 +144,7 @@ class _ModeAgent(Agent):
     """Just enough of a conversation agent for the command registry."""
 
     channel_str = "cli"
+    prompts_for_tools = True
     conversation_id = 1
     store = MagicMock()
 
@@ -436,3 +438,100 @@ async def test_status_shows_auto_approve_outside_yolo(mode_agent):
     assert "no permission prompts" not in reply  # said once, in the name
     await registry.execute("yolo")
     assert "Tools:        yolo\n" in await registry.execute("status")
+
+
+class _BotModeAgent(_ModeAgent):
+    channel_str = "telegram"
+    prompts_for_tools = False
+
+
+@pytest.fixture
+def bot_agent():
+    with patch("app.core.agent.Client"):
+        yield _BotModeAgent()
+
+
+@pytest.mark.asyncio
+async def test_agents_that_cant_prompt_have_no_ask_command(bot_agent):
+    registry = build_command_registry(bot_agent)
+    names = {c.name for c in registry.list()}
+    assert "ask" not in names
+    assert {"yolo", "readonly"} <= names
+    assert await registry.execute("ask") is None
+    assert "/ask" not in await registry.execute("help")
+    assert "/ask" not in await registry.execute("toolset")
+
+
+@pytest.mark.asyncio
+async def test_agents_that_can_prompt_keep_ask(mode_agent):
+    registry = build_command_registry(mode_agent)
+    assert "/ask" in await registry.execute("help")
+    assert "/ask" in await registry.execute("toolset")
+
+
+@pytest.mark.asyncio
+async def test_a_bot_reports_every_tool_as_yolo_not_ask(bot_agent):
+    registry = build_command_registry(bot_agent)
+    assert bot_agent.mode_name() == "yolo"  # from the start: it never asks
+    await registry.execute("readonly")
+    assert bot_agent.mode_name() == "readonly"
+    await registry.execute("toolset", "all")
+    assert bot_agent.mode_name() == "yolo"
+    assert "yolo" in await registry.execute("toolset", "ask")  # same tools, truthfully
+
+
+def test_only_the_cli_agent_can_prompt():
+    from app.cli.cli_agent import CliAgent
+    from app.core.background_agent import BackgroundAgent
+    from app.core.helper_agent import HelperAgent
+
+    assert CliAgent.prompts_for_tools is True
+    assert BackgroundAgent.prompts_for_tools is False
+    assert HelperAgent.prompts_for_tools is False
+
+
+@pytest.mark.asyncio
+async def test_descriptions_dont_mention_one_channels_defaults(mode_agent):
+    text = await build_command_registry(mode_agent).execute("help")
+    assert "TUI" not in text and "-y" not in text
+
+
+def _real_bot_agent(channel_type):
+    from app.channels.message_queue import MessageQueue
+    from app.core.background_agent import BackgroundAgent
+
+    channel = MagicMock()
+    channel.channel_type = channel_type
+    with patch("app.core.agent.Client"):
+        return BackgroundAgent(mq=MessageQueue(), channel=channel, max_iterations=5)
+
+
+@pytest.mark.parametrize(
+    "channel_type", [ChannelType.TELEGRAM, ChannelType.DISCORD, ChannelType.WEB]
+)
+@pytest.mark.asyncio
+async def test_every_bot_channel_has_the_same_modes_and_no_ask(channel_type):
+    agent = _real_bot_agent(channel_type)
+    help_text = await agent.registry.execute("help")
+
+    assert "/ask" not in help_text
+    assert "/yolo" in help_text and "/readonly" in help_text
+    assert "/whoami" in help_text
+    assert await agent.registry.execute("ask") is None
+    assert agent.mode_name() == "yolo"
+
+
+def test_web_autocomplete_has_no_ask():
+    from starlette.testclient import TestClient
+
+    from app.channels.message_queue import MessageQueue
+    from app.channels.web_channel import WebChannel
+
+    web = WebChannel(mq=MessageQueue(), host="127.0.0.1", port=8765)
+    web.start()
+    web.commands = _real_bot_agent(ChannelType.WEB).registry
+    names = [c["name"] for c in TestClient(web._asgi_app).get("/api/commands").json()["commands"]]
+
+    assert "ask" not in names
+    assert {"yolo", "readonly", "whoami"} <= set(names)
+    assert names.count("whoami") == 1
