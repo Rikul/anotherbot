@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import sys
 import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -17,12 +18,16 @@ from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.formatted_text.utils import split_lines
 from prompt_toolkit.layout.controls import UIContent, UIControl
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
+from prompt_toolkit.utils import get_cwidth
 from rich.console import Console
 from rich.padding import Padding
 from rich.style import Style as RichStyle
 from rich.text import Text
 
 if TYPE_CHECKING:
+    from prompt_toolkit.application import Application
+    from prompt_toolkit.layout.controls import NotImplementedOrNone
     from .tui import Tui
 
 # Commands whose (first) argument is a conversation id.
@@ -188,6 +193,7 @@ class Transcript:
         self.raw: list[str] = []  # each block's ANSI text, as rendered
         self._lines: list[list] = []
         self._line_counts: list[int] = []  # lines per block, to drop old ones
+        self.epoch = 0  # changes when line numbers stop meaning the same text
 
     def add(self, renderable) -> None:
         """Append ``renderable`` (rendered at the current width)."""
@@ -199,6 +205,7 @@ class Transcript:
             drop = max(excess, self.max_blocks // 10)
             del self._lines[: sum(self._line_counts[:drop])]
             del self.blocks[:drop], self.raw[:drop], self._line_counts[:drop]
+            self.epoch += 1
 
     def clear(self) -> None:
         """Remove everything."""
@@ -206,11 +213,13 @@ class Transcript:
         self.raw.clear()
         self._lines.clear()
         self._line_counts.clear()
+        self.epoch += 1
 
     def lines(self, width: int) -> list[list]:
         """The content as lines of fragments, wrapped at ``width``."""
         if width > 0 and width != self.console.width:
             self.console.width = width
+            self.epoch += 1
             self.raw.clear()
             self._lines.clear()
             self._line_counts.clear()
@@ -247,7 +256,10 @@ _HINTS = (
     ("⇧Tab", "approve"),
     ("Ctrl+⏎", "newline"),
     ("PgUp", "scroll"),
+    ("drag", "copy"),
 )
+# Lines one wheel event (or touchpad swipe step) scrolls the conversation.
+_WHEEL_LINES = 3
 
 
 def user_block(text: str, style: RichStyle = USER_STYLE) -> Padding:
@@ -261,8 +273,34 @@ def user_block(text: str, style: RichStyle = USER_STYLE) -> Padding:
     return Padding(Text("❯ " + clean(text)), (0, 1), style=style, expand=True)
 
 
-class _OutputControl(UIControl):
-    """Shows the transcript, bottom-anchored, scrolled by ``Tui.scroll_up``."""
+def _visible_chars(line: list) -> list[tuple[str, str]]:
+    """``line``'s (style, character) pairs, leaving out zero-width escapes."""
+    return [
+        (frag[0], char)
+        for frag in line
+        if "[ZeroWidthEscape]" not in frag[0]
+        for char in frag[1]
+    ]
+
+
+def _char_at_column(line: list, column: int) -> int:
+    """Index of the character shown at screen ``column`` (wide ones take two)."""
+    used = 0
+    chars = _visible_chars(line)
+    for i, (_style, char) in enumerate(chars):
+        used += get_cwidth(char)
+        if column < used:
+            return i
+    return max(0, len(chars) - 1)
+
+
+class _OutputControl(UIControl):  # pylint: disable=too-many-instance-attributes  # view + drag state
+    """Shows the transcript, bottom-anchored, scrolled by ``Tui.scroll_up``.
+
+    Dragging selects text: the selection is highlighted, and releasing the
+    button copies it and clears it. Its ends are (line, character) in the
+    transcript, so it stays on the same text when the view scrolls.
+    """
 
     def __init__(self, tui: Tui) -> None:
         self.tui = tui
@@ -271,9 +309,15 @@ class _OutputControl(UIControl):
         self._rendered_once = False
         self._pending_width = 0  # width being resized to, if any…
         self._pending_since = 0.0  # …and since when
+        self._pad = 0  # blank rows above the transcript
+        self._anchor: tuple[int, int] | None = None  # where the drag started
+        self._cursor: tuple[int, int] = (0, 0)  # where it is now
+        self._epoch = 0  # Transcript.epoch when the drag started
 
     def create_content(self, width: int, height: int) -> UIContent:
         lines = self._lines_for(width)
+        if self._anchor is not None and self._epoch != self.tui.transcript.epoch:
+            self._anchor = None  # the text under it moved
         count = len(lines)
         # Content shorter than the pane sits at the bottom, just above the
         # input (blank lines on top), like a chat.
@@ -282,12 +326,60 @@ class _OutputControl(UIControl):
         self.tui.scroll_up = min(self.tui.scroll_up, max_up)
         self.bottom = pad + count - 1 - self.tui.scroll_up
         self.height = height
+        self._pad = pad
         return UIContent(
-            get_line=lambda i: lines[i - pad] if i >= pad else [],
+            get_line=lambda i: self._shown_line(lines, i - pad) if i >= pad else [],
             line_count=pad + count,
             cursor_position=Point(0, max(0, self.bottom)),
             show_cursor=False,
         )
+
+    def _selection(self) -> tuple[tuple[int, int], tuple[int, int]] | None:
+        """The selection's first and last character, in reading order."""
+        if self._anchor is None or self._anchor == self._cursor:
+            return None
+        first, last = sorted((self._anchor, self._cursor))
+        return first, last
+
+    def _selected_span(self, index: int) -> tuple[int, int] | None:
+        """The character range selected on line ``index``, if any."""
+        selection = self._selection()
+        if selection is None:
+            return None
+        first, last = selection
+        if not first[0] <= index <= last[0]:
+            return None
+        start = first[1] if index == first[0] else 0
+        end = last[1] + 1 if index == last[0] else sys.maxsize
+        return start, end
+
+    def _shown_line(self, lines: list[list], index: int) -> list:
+        span = self._selected_span(index)
+        if span is None:
+            return lines[index]
+        shown = []
+        pos = 0
+        for frag in lines[index]:
+            if "[ZeroWidthEscape]" in frag[0]:
+                shown.append(frag)
+                continue
+            for char in frag[1]:
+                selected = span[0] <= pos < span[1]
+                shown.append((f"{frag[0]} reverse" if selected else frag[0], char))
+                pos += 1
+        return shown
+
+    def _selected_text(self) -> str:
+        selection = self._selection()
+        if selection is None:
+            return ""
+        lines = self.tui.transcript.lines(0)
+        picked = []
+        for index in range(selection[0][0], selection[1][0] + 1):
+            start, end = self._selected_span(index)
+            chars = _visible_chars(lines[index])[start:end]
+            picked.append("".join(char for _style, char in chars).rstrip())
+        return "\n".join(picked)
 
     def _lines_for(self, width: int) -> list[list]:
         """The transcript's lines; a new width re-wraps them only once it has
@@ -312,3 +404,77 @@ class _OutputControl(UIControl):
 
     def is_focusable(self) -> bool:
         return False
+
+    def mouse_handler(self, mouse_event: MouseEvent) -> NotImplementedOrNone:
+        """The wheel or a touchpad swipe scrolls; a left press starts a selection."""
+        if mouse_event.event_type == MouseEventType.SCROLL_UP:
+            self.tui.scroll(_WHEEL_LINES)
+            return None
+        if mouse_event.event_type == MouseEventType.SCROLL_DOWN:
+            self.tui.scroll(-_WHEEL_LINES)
+            return None
+        index = mouse_event.position.y - self._pad
+        if (
+            mouse_event.event_type == MouseEventType.MOUSE_DOWN
+            and mouse_event.button == MouseButton.LEFT
+            and index >= 0
+        ):
+            self._anchor = self._cursor = (index, mouse_event.position.x)
+            self._epoch = self.tui.transcript.epoch
+            # Now, not after the next render: the release may already be queued.
+            self.route_drag(self.tui.app)
+            return None
+        return NotImplemented
+
+    def route_drag(self, app: Application) -> None:
+        """While selecting, send every mouse event here, wherever the pointer is.
+
+        Mouse events go to whatever is drawn under the pointer, so a drag ending
+        over the input box would otherwise never be seen to end. Called after
+        each render, which rebuilds the handlers.
+        """
+        if self._anchor is None:
+            return
+        size = app.output.get_size()
+        app.renderer.mouse_handlers.set_mouse_handler_for_range(
+            0, size.columns, 0, size.rows, self._drag_event
+        )
+
+    def _drag_event(self, mouse_event: MouseEvent) -> None:
+        """A mouse event during a drag; its position is on the screen."""
+        kind = mouse_event.event_type
+        button = mouse_event.button
+        if kind == MouseEventType.SCROLL_UP:
+            self.tui.scroll(_WHEEL_LINES)
+        elif kind == MouseEventType.SCROLL_DOWN:
+            self.tui.scroll(-_WHEEL_LINES)
+        elif button not in (MouseButton.LEFT, MouseButton.NONE):
+            pass  # another button: the left one is still held
+        elif kind == MouseEventType.MOUSE_MOVE and button == MouseButton.LEFT:
+            self._drag_to(mouse_event.position)
+        else:  # the release, or a sign that it was missed (outside the terminal)
+            if kind == MouseEventType.MOUSE_UP:
+                self._drag_to(mouse_event.position, scroll=False)
+            self._finish_drag()
+
+    def _drag_to(self, position: Point, scroll: bool = True) -> None:
+        # The output window is the top of the layout: screen row = window row.
+        row = min(max(0, position.y), self.height - 1)
+        if scroll and position.y <= 0:
+            self.tui.scroll(1)
+        elif scroll and position.y >= self.height - 1:
+            self.tui.scroll(-1)
+        lines = self.tui.transcript.lines(0)
+        if not lines:
+            return
+        index = self.vertical_scroll(None) + row - self._pad
+        index = min(max(0, index), len(lines) - 1)
+        self._cursor = (index, _char_at_column(lines[index], position.x))
+
+    def _finish_drag(self) -> None:
+        current = self._epoch == self.tui.transcript.epoch
+        text = self._selected_text() if current else ""
+        self._anchor = None
+        if text.strip():
+            self.tui.copy_to_clipboard(text)
+            self.tui.toast(f"Copied {len(text)} characters")

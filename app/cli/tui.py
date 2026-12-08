@@ -19,10 +19,10 @@ Features:
 - single-key tool permission prompts (yes / no / always for this tool /
   approve everything), Shift+Tab toggles auto-approve;
 - Ctrl+C interrupts a running turn; otherwise it clears the input, and twice
-  in a row (or Ctrl+D) quits. PageUp/PageDown scroll the conversation; Up/Down
-  are prompt history. The mouse is left to the terminal (select text,
-  Ctrl+wheel zoom), and the terminal is asked not to turn the wheel into
-  Up/Down keys, which would step through history.
+  in a row (or Ctrl+D) quits. The wheel or touchpad and PageUp/PageDown scroll the
+  conversation; Up/Down are prompt history. The mouse is captured for that, so
+  dragging over the conversation selects text in the TUI itself: releasing the
+  button copies it (OSC 52) and clears the highlight. Ctrl+wheel doesn't zoom.
 """
 
 from __future__ import annotations
@@ -189,6 +189,7 @@ class Tui:  # pylint: disable=too-many-instance-attributes,too-many-public-metho
         self._conv_cache: tuple[float, list[dict]] | None = None
         self.session_tokens = {"in": 0, "out": 0}
         self.scroll_up = 0  # lines scrolled up from the bottom of the output
+        self.output_control = _OutputControl(self)
         self.app: Application | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._inbox: asyncio.Queue[str] = asyncio.Queue()
@@ -295,7 +296,7 @@ class Tui:  # pylint: disable=too-many-instance-attributes,too-many-public-metho
 
     def build_app(self, **app_kwargs) -> Application:
         """The full-screen application (``app_kwargs`` go to ``Application``)."""
-        output = _OutputControl(self)
+        output = self.output_control
         perm = Condition(lambda: self.permission_pending)
         busy = Condition(lambda: self.busy)
         self._input_window = Window(
@@ -359,9 +360,9 @@ class Tui:  # pylint: disable=too-many-instance-attributes,too-many-public-metho
             key_bindings=self._key_bindings(),
             style=STYLE,
             full_screen=True,
-            # No mouse capture: with it, the terminal sends every mouse event to
-            # the app, so text can't be selected or zoomed (Ctrl+wheel).
-            mouse_support=False,
+            # For wheel/touchpad scrolling and drag-to-copy.
+            mouse_support=True,
+            after_render=output.route_drag,
             **app_kwargs,
         )
         return self.app
@@ -820,17 +821,21 @@ class Tui:  # pylint: disable=too-many-instance-attributes,too-many-public-metho
             return
         self.show_history(n)
 
-    def _cmd_copy(self, _args: str) -> None:
-        if not self.last_reply:
-            self.print(Text("Nothing to copy yet.", "dim"))
-            return
-        seq = osc52_copy(self.last_reply)
+    def copy_to_clipboard(self, text: str) -> None:
+        """Put ``text`` on the clipboard through the terminal (OSC 52)."""
+        seq = osc52_copy(text)
         if self.app is not None and self.app.is_running:
             self.app.output.write_raw(seq)
             self.app.output.flush()
         else:
             sys.stdout.write(seq)
             sys.stdout.flush()
+
+    def _cmd_copy(self, _args: str) -> None:
+        if not self.last_reply:
+            self.print(Text("Nothing to copy yet.", "dim"))
+            return
+        self.copy_to_clipboard(self.last_reply)
         self.print(
             Text("Copied the last reply (via your terminal's clipboard).", "dim")
         )
@@ -911,16 +916,6 @@ class Tui:  # pylint: disable=too-many-instance-attributes,too-many-public-metho
                 )
             )
 
-    def _wheel_not_arrows(self) -> None:
-        """Ask the terminal not to send the wheel as Up/Down keys (DEC 1007).
-
-        In the alternate screen many terminals (Windows Terminal, VTE, ...)
-        turn wheel movement into arrow keys, which would step through the
-        prompt history; with this off the wheel does nothing in the TUI.
-        Terminals that don't know the mode ignore it.
-        """
-        _write_raw(self.app, ALT_SCROLL_OFF)
-
     async def _worker(self) -> None:
         """Run submitted messages one at a time, in order."""
         while True:
@@ -943,9 +938,8 @@ class Tui:  # pylint: disable=too-many-instance-attributes,too-many-public-metho
         worker = asyncio.ensure_future(self._worker())
         ticker = asyncio.ensure_future(self._tick())
         try:
-            await app.run_async(pre_run=self._wheel_not_arrows)
+            await app.run_async()
         finally:
-            _write_raw(app, ALT_SCROLL_ON)
             if self._turn_task is not None:
                 self._turn_task.cancel()
             for task in (worker, ticker):
@@ -960,23 +954,6 @@ def _stuck_tools_warning() -> list[str]:
         return []
     names = _h(one_line(", ".join(stuck), 30))
     return [f"<toolbar.warn>⚠ {names} still running</toolbar.warn>"]
-
-
-# DEC private mode 1007 ("alternate scroll"): the wheel sends Up/Down keys in
-# the alternate screen. Off while the TUI runs; back on when it exits (the
-# usual default in the terminals that have it).
-ALT_SCROLL_OFF = "\x1b[?1007l"
-ALT_SCROLL_ON = "\x1b[?1007h"
-
-
-def _write_raw(app: Application | None, sequence: str) -> None:
-    if app is None:
-        return
-    try:
-        app.output.write_raw(sequence)
-        app.output.flush()
-    except Exception:  # pylint: disable=broad-exception-caught  # cosmetic; never fatal
-        log.debug("Couldn't write %r to the terminal", sequence)
 
 
 def _route_console_logging(tui: Tui) -> None:

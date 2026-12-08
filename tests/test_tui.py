@@ -1,5 +1,6 @@
 """Tests for the interactive terminal UI (app/cli/tui.py)."""
 
+import base64
 import asyncio
 import io
 import json
@@ -713,30 +714,316 @@ def test_user_messages_get_a_tinted_full_width_band(tui):
     assert len(Text.from_ansi(line).plain) == 30
 
 
+WHEEL_UP = "\x1b[<64;10;5M"
+WHEEL_DOWN = "\x1b[<65;10;5M"
+
+
 @pytest.mark.asyncio
-async def test_no_mouse_capture_and_wheel_arrows_switched_off(tui):
-    """The mouse stays with the terminal; DEC 1007 is reset while the TUI runs
-    (so the wheel doesn't step through history) and restored on exit."""
+async def test_wheel_scrolls_the_conversation_not_prompt_history(tui):
+    """Real SGR wheel sequences reach the transcript, and capture ends on exit."""
     from prompt_toolkit.data_structures import Size
     from prompt_toolkit.input import create_pipe_input
     from prompt_toolkit.output.vt100 import Vt100_Output
 
-    from app.cli.tui import ALT_SCROLL_OFF, ALT_SCROLL_ON
+    from app.cli.tui_text import _WHEEL_LINES
 
     written = io.StringIO()
     output = Vt100_Output(written, lambda: Size(24, 80), term="xterm")
     tui.agent.agent_loop = AsyncMock(return_value="ok")
     with create_pipe_input() as pipe:
         runner = asyncio.ensure_future(tui.run(input=pipe, output=output))
-        await asyncio.sleep(0.3)
-        assert tui.app.mouse_support() is False
-        assert ALT_SCROLL_OFF in written.getvalue()
-        assert "\x1b[?1000h" not in written.getvalue()  # no mouse tracking
-        assert "mouse" not in dict(tui._command_list())
+        await asyncio.sleep(0.2)
+        for i in range(100):
+            tui.print(Text(f"line {i}"))
+        await asyncio.sleep(0.2)
+        assert "\x1b[?1000h" in written.getvalue()  # mouse tracking on
+
+        pipe.send_text(WHEEL_UP * 2)
+        await asyncio.sleep(0.2)
+        assert tui.scroll_up == 2 * _WHEEL_LINES
+        pipe.send_text(WHEEL_DOWN)
+        await asyncio.sleep(0.2)
+        assert tui.scroll_up == _WHEEL_LINES
+        assert tui.input.text == ""
+
         pipe.send_text("\x04")
         await asyncio.wait_for(runner, 3)
     out = written.getvalue()
-    assert out.rindex(ALT_SCROLL_ON) > out.index(ALT_SCROLL_OFF)
+    assert out.rindex("\x1b[?1000l") > out.index("\x1b[?1000h")  # given back
+
+
+@pytest.mark.asyncio
+async def test_wheel_scrolls_during_a_permission_prompt_without_answering_it(tui):
+    from prompt_toolkit.data_structures import Size
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output.vt100 import Vt100_Output
+
+    output = Vt100_Output(io.StringIO(), lambda: Size(24, 80), term="xterm")
+    tui.agent.agent_loop = AsyncMock(return_value="ok")
+    with create_pipe_input() as pipe:
+        runner = asyncio.ensure_future(tui.run(input=pipe, output=output))
+        await asyncio.sleep(0.2)
+        for i in range(100):
+            tui.print(Text(f"line {i}"))
+        answer = asyncio.get_running_loop().create_future()
+        tui._perm_future = answer
+        await asyncio.sleep(0.2)
+
+        pipe.send_text(WHEEL_UP)
+        await asyncio.sleep(0.2)
+        assert tui.scroll_up > 0
+        assert not answer.done()
+
+        tui._perm_future = None
+        tui.invalidate()
+        await asyncio.sleep(0.1)
+        pipe.send_text("\x04")
+        await asyncio.wait_for(runner, 3)
+
+
+async def _with_lines(tui, pipe, written, count=100):
+    """Start the real app showing ``count`` one-line blocks; returns its task."""
+    from prompt_toolkit.data_structures import Size
+    from prompt_toolkit.output.vt100 import Vt100_Output
+
+    output = Vt100_Output(written, lambda: Size(24, 80), term="xterm")
+    tui.agent.agent_loop = AsyncMock(return_value="ok")
+    runner = asyncio.ensure_future(tui.run(input=pipe, output=output))
+    await asyncio.sleep(0.2)
+    for i in range(count):
+        tui.print(Text(f"line {i}"))
+    await asyncio.sleep(0.2)
+    return runner
+
+
+async def _send(pipe, text):
+    pipe.send_text(text)
+    await asyncio.sleep(0.15)
+
+
+def _press(x, y):  # 1-based, as on the wire
+    return f"\x1b[<0;{x};{y}M"
+
+
+def _drag(x, y):
+    return f"\x1b[<32;{x};{y}M"
+
+
+def _release(x, y):
+    return f"\x1b[<0;{x};{y}m"
+
+
+@pytest.mark.asyncio
+async def test_drag_highlights_then_release_copies_and_clears(tui):
+    from prompt_toolkit.input import create_pipe_input
+
+    written = io.StringIO()
+    with create_pipe_input() as pipe:
+        runner = await _with_lines(tui, pipe, written)
+        last = tui.output_control.height  # 1-based row of "line 99"
+        await _send(pipe, _press(3, last - 1))
+        await _send(pipe, _drag(4, last))
+        assert "\x1b[0;7mne 98" in written.getvalue()  # highlighted
+        assert osc52_copy("ne 98\nline") not in written.getvalue()  # not yet
+
+        before = len(written.getvalue())
+        await _send(pipe, _release(4, last))
+        assert osc52_copy("ne 98\nline") in written.getvalue()
+        assert tui.output_control._selection() is None
+        redrawn = written.getvalue()[before:]
+        assert "ne 98" in redrawn and "7mne 98" not in redrawn  # highlight gone
+
+        await _send(pipe, "\x04")
+        await asyncio.wait_for(runner, 3)
+
+
+@pytest.mark.asyncio
+async def test_release_over_the_input_box_still_copies(tui):
+    from prompt_toolkit.input import create_pipe_input
+
+    written = io.StringIO()
+    with create_pipe_input() as pipe:
+        runner = await _with_lines(tui, pipe, written)
+        last = tui.output_control.height
+        await _send(pipe, _press(1, last - 1))
+        await _send(pipe, _drag(4, last))
+        await _send(pipe, _release(6, last + 2))  # below the conversation
+        assert osc52_copy("line 98\nline 9") in written.getvalue()
+        assert tui.output_control._anchor is None
+        assert tui.input.text == ""
+
+        await _send(pipe, "\x04")
+        await asyncio.wait_for(runner, 3)
+
+
+@pytest.mark.asyncio
+async def test_click_without_drag_copies_nothing(tui):
+    from prompt_toolkit.input import create_pipe_input
+
+    written = io.StringIO()
+    with create_pipe_input() as pipe:
+        runner = await _with_lines(tui, pipe, written)
+        last = tui.output_control.height
+        await _send(pipe, _press(3, last))
+        await _send(pipe, _release(3, last))
+        assert "\x1b]52;" not in written.getvalue()
+        assert tui.output_control._anchor is None
+
+        await _send(pipe, "\x04")
+        await asyncio.wait_for(runner, 3)
+
+
+@pytest.mark.asyncio
+async def test_dragging_to_the_top_edge_scrolls_and_selection_follows_the_text(tui):
+    from prompt_toolkit.input import create_pipe_input
+
+    written = io.StringIO()
+    with create_pipe_input() as pipe:
+        runner = await _with_lines(tui, pipe, written)
+        last = tui.output_control.height
+        await _send(pipe, _press(1, last))  # "line 99"
+        for _ in range(3):
+            await _send(pipe, _drag(1, 1))
+        assert tui.scroll_up == 3
+        await _send(pipe, _release(1, 1))
+        copied = base64.b64decode(
+            written.getvalue().split("\x1b]52;c;")[1].split("\a")[0]
+        ).decode()
+        lines = copied.splitlines()
+        assert lines[-1] == "l"  # only the start of "line 99" (reading order)
+        assert lines[0] == "line 77"  # the window's 20 rows, scrolled up by 3
+
+        await _send(pipe, "\x04")
+        await asyncio.wait_for(runner, 3)
+
+
+@pytest.mark.asyncio
+async def test_transcript_change_cancels_the_selection(tui):
+    from prompt_toolkit.input import create_pipe_input
+
+    written = io.StringIO()
+    with create_pipe_input() as pipe:
+        runner = await _with_lines(tui, pipe, written)
+        last = tui.output_control.height
+        await _send(pipe, _press(1, last - 1))
+        await _send(pipe, _drag(4, last))
+        tui.transcript.clear()
+        await asyncio.sleep(0.1)
+        await _send(pipe, _release(4, last))
+        assert "\x1b]52;" not in written.getvalue()
+
+        await _send(pipe, "\x04")
+        await asyncio.wait_for(runner, 3)
+
+
+@pytest.mark.asyncio
+async def test_press_on_a_wide_character_line_selects_the_right_text(tui):
+    from prompt_toolkit.input import create_pipe_input
+
+    written = io.StringIO()
+    with create_pipe_input() as pipe:
+        runner = await _with_lines(tui, pipe, written)
+        tui.print(Text("日本語 text"))
+        await asyncio.sleep(0.2)
+        last = tui.output_control.height
+        await _send(pipe, _press(5, last))  # column 4: 語
+        await _send(pipe, _drag(8, last))  # column 7: t
+        await _send(pipe, _release(8, last))
+        assert osc52_copy("語 t") in written.getvalue()
+
+        await _send(pipe, "\x04")
+        await asyncio.wait_for(runner, 3)
+
+
+@pytest.mark.asyncio
+async def test_other_buttons_during_a_drag_dont_end_it(tui):
+    from prompt_toolkit.input import create_pipe_input
+
+    written = io.StringIO()
+    with create_pipe_input() as pipe:
+        runner = await _with_lines(tui, pipe, written)
+        last = tui.output_control.height
+        await _send(pipe, _press(1, last))
+        await _send(pipe, _drag(4, last))
+        await _send(pipe, f"\x1b[<2;4;{last}M\x1b[<2;4;{last}m")  # right click
+        assert "\x1b]52;" not in written.getvalue()
+        await _send(pipe, _drag(6, last))
+        await _send(pipe, _release(6, last))
+        assert osc52_copy("line 9") in written.getvalue()
+
+        await _send(pipe, "\x04")
+        await asyncio.wait_for(runner, 3)
+
+
+@pytest.mark.asyncio
+async def test_motion_without_a_button_ends_a_drag_whose_release_was_missed(tui):
+    from prompt_toolkit.input import create_pipe_input
+
+    written = io.StringIO()
+    with create_pipe_input() as pipe:
+        runner = await _with_lines(tui, pipe, written)
+        last = tui.output_control.height
+        await _send(pipe, _press(1, last))
+        await _send(pipe, _drag(4, last))
+        await _send(pipe, f"\x1b[<35;9;{last}M")
+        assert osc52_copy("line") in written.getvalue()
+        assert tui.output_control._anchor is None
+
+        await _send(pipe, "\x04")
+        await asyncio.wait_for(runner, 3)
+
+
+@pytest.mark.asyncio
+async def test_a_drag_arriving_all_at_once_is_still_copied(tui):
+    """Press, drag and release can arrive before a render (e.g. over SSH)."""
+    from prompt_toolkit.input import create_pipe_input
+
+    written = io.StringIO()
+    with create_pipe_input() as pipe:
+        runner = await _with_lines(tui, pipe, written)
+        last = tui.output_control.height
+        await _send(pipe, _press(1, last) + _drag(4, last) + _release(4, last))
+        assert osc52_copy("line") in written.getvalue()
+        assert tui.output_control._anchor is None
+
+        await _send(pipe, "\x04")
+        await asyncio.wait_for(runner, 3)
+
+
+@pytest.mark.asyncio
+async def test_releasing_a_whitespace_selection_clears_the_highlight(tui):
+    from prompt_toolkit.input import create_pipe_input
+
+    written = io.StringIO()
+    with create_pipe_input() as pipe:
+        runner = await _with_lines(tui, pipe, written)
+        tui.print(Text("a      b"))
+        await asyncio.sleep(0.2)
+        last = tui.output_control.height
+        await _send(pipe, _press(3, last))
+        await _send(pipe, _drag(6, last))
+        assert ";7m" in written.getvalue()
+        before = len(written.getvalue())
+        await _send(pipe, _release(6, last))
+        assert "\x1b]52;" not in written.getvalue()
+        assert tui.output_control._selection() is None
+        redrawn = written.getvalue()[before:]
+        assert redrawn  # redrawn, without waiting for something else to
+        assert ";7m" not in redrawn
+
+        await _send(pipe, "\x04")
+        await asyncio.wait_for(runner, 3)
+
+
+def test_char_at_column_counts_wide_characters():
+    from app.cli.tui_text import _char_at_column
+
+    line = [("", "日本x")]
+    assert _char_at_column(line, 0) == 0
+    assert _char_at_column(line, 1) == 0
+    assert _char_at_column(line, 2) == 1
+    assert _char_at_column(line, 4) == 2
+    assert _char_at_column(line, 50) == 2  # past the end: the last character
 
 
 def test_status_bar_warns_about_a_tool_still_running(tui):
