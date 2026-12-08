@@ -42,6 +42,7 @@ def telegram_channel_agent() -> tuple[
                 channel=telegram_channel,
                 max_iterations=runtime.get("max_iterations", 250),
             )
+            telegram_channel.commands = telegram_agent.registry  # for the menu
 
     return telegram_channel, telegram_agent, telegram_mq
 

@@ -1,4 +1,5 @@
 import pytest
+from types import SimpleNamespace
 from unittest.mock import patch, MagicMock, AsyncMock
 
 from app.channels.channel import ChannelType
@@ -140,6 +141,203 @@ async def test_process_message_rejects_non_text_message():
 
     assert mq.incoming.empty()
     update.message.reply_text.assert_called_once()
+
+
+# --- /command@bot ---
+
+
+@pytest.mark.asyncio
+async def test_command_with_this_bots_name_runs_without_it():
+    tc, mq = make_telegram_channel()
+    tc.app = MagicMock()
+    tc.app.bot.username = "MyBot"
+
+    await tc.command_handler(make_update(text="/model@mybot gpt-4"), MagicMock())
+
+    assert (await mq.incoming.get()).content == "/model gpt-4"
+
+
+@pytest.mark.asyncio
+async def test_channel_handled_command_with_this_bots_name_is_answered_here():
+    tc, mq = make_telegram_channel()
+    tc.app = MagicMock()
+    tc.app.bot.username = "mybot"
+    tc.send_message = AsyncMock()
+
+    await tc.command_handler(make_update(text="/stop@mybot"), MagicMock())
+
+    assert tc.has_stopped is True
+    assert mq.incoming.empty()
+
+
+@pytest.mark.asyncio
+async def test_command_for_another_bot_is_ignored():
+    tc, mq = make_telegram_channel()
+    tc.app = MagicMock()
+    tc.app.bot.username = "mybot"
+    tc.send_message = AsyncMock()
+
+    await tc.command_handler(make_update(text="/stop@otherbot"), MagicMock())
+
+    assert tc.has_stopped is False
+    assert mq.incoming.empty()
+    tc.send_message.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("/tg_code_review", "/code-review"),
+        ("/tg_code_review fix  this", "/code-review fix  this"),
+        ("/tg_code_review@mybot fix this", "/code-review fix this"),
+        ("/tg_long_multi_word", "/long-multi-word"),
+        ("/status tg_keep_this", "/status tg_keep_this"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_menu_names_become_the_real_command(text, expected):
+    tc, mq = make_telegram_channel()
+    tc.app = MagicMock()
+    tc.app.bot.username = "mybot"
+
+    await tc.command_handler(make_update(text=text), MagicMock())
+
+    assert (await mq.incoming.get()).content == expected
+
+
+def test_every_shipped_skill_can_be_run_from_its_menu_entry():
+    """The real skills, through the menu name and back to the agent's dispatch."""
+    from app.channels.commands import CommandRegistry
+    from app.channels.telegram import _from_menu_name, bot_commands
+    from app.infra import skills
+
+    menu = {c.command for c in bot_commands(CommandRegistry())}
+    for name in skills.discover_skills():
+        assert (entry := name.replace("-", "_")) in menu or f"tg_{entry}" in menu
+    assert "tg_code_review" in menu
+    prompt = skills.skill_invocation(_from_menu_name("/tg_code_review check this"))
+    assert prompt.startswith('Use the "code-review" skill')
+
+
+# --- command menu ---
+
+
+def _registry(*names):
+    from app.channels.commands import BotCommand as Cmd, CommandRegistry
+
+    registry = CommandRegistry()
+    for name in names:
+        registry.register(Cmd(name, f"{name} help", AsyncMock()))
+    return registry
+
+
+def _skill(monkeypatch, *names):
+    monkeypatch.setattr(
+        "app.channels.commands.skills.discover_skills",
+        lambda: {n: SimpleNamespace(name=n, description="d" * 400) for n in names},
+    )
+
+
+def test_bot_commands_lists_commands_whoami_and_valid_skills(monkeypatch):
+    from app.channels.telegram import bot_commands
+
+    _skill(monkeypatch, "planning", "code-review", "status")
+    commands = bot_commands(_registry("status", "help"))
+
+    # status: the command shadows the skill.
+    assert [c.command for c in commands] == [
+        "status",
+        "help",
+        "whoami",
+        "planning",
+        "tg_code_review",
+    ]
+    assert commands[0].description == "status help"
+    assert len(commands[-1].description) == 256
+
+
+def test_bot_commands_leaves_out_a_name_too_long_for_telegram(monkeypatch):
+    from app.channels.telegram import bot_commands
+
+    _skill(monkeypatch, "a-" + "b" * 27, "a-" + "b" * 28)  # 32 and 33 with tg_
+    commands = bot_commands(_registry())
+    assert [c.command for c in commands] == ["whoami", "tg_a_" + "b" * 27]
+
+
+def test_bot_commands_stays_within_telegrams_limit(monkeypatch):
+    from app.channels.telegram import bot_commands
+
+    _skill(monkeypatch)
+    assert len(bot_commands(_registry(*(f"c{i}" for i in range(120))))) == 100
+
+
+def test_every_real_command_is_accepted_by_telegram(monkeypatch):
+    """A hyphen in a built-in command would silently drop it from the menu."""
+    from app.channels.commands import build_command_registry
+    from app.channels.telegram import bot_commands
+
+    _skill(monkeypatch)
+    registry = build_command_registry(MagicMock())
+    shown = {c.command for c in bot_commands(registry)}
+    assert {c.name for c in registry.list()} <= shown
+
+
+@pytest.mark.asyncio
+async def test_publish_clears_narrower_scopes_before_setting_the_menu(monkeypatch):
+    from telegram import BotCommandScopeAllPrivateChats, BotCommandScopeChat
+
+    _skill(monkeypatch)
+    tc, _ = make_telegram_channel(allow_from=[42])
+    tc.commands = _registry("help")
+    calls = MagicMock()
+    tc.app = MagicMock()
+    calls.delete = AsyncMock()
+    calls.set = AsyncMock()
+    tc.app.bot.delete_my_commands = calls.delete
+    tc.app.bot.set_my_commands = calls.set
+
+    await tc._publish_commands()
+
+    scopes = [c.kwargs["scope"] for c in calls.delete.call_args_list]
+    assert BotCommandScopeAllPrivateChats() in scopes
+    assert BotCommandScopeChat(42) in scopes
+    assert [c[0] for c in calls.mock_calls][-1] == "set"  # after every delete
+    sent = calls.set.call_args.args[0]
+    assert [c.command for c in sent] == ["help", "whoami"]
+
+
+@pytest.mark.asyncio
+async def test_publish_failure_does_not_stop_the_bot(monkeypatch, caplog):
+    from telegram.error import BadRequest, NetworkError
+
+    _skill(monkeypatch)
+    tc, _ = make_telegram_channel(allow_from=[42])
+    tc.commands = _registry("help")
+    tc.app = MagicMock()
+    tc.app.bot.delete_my_commands = AsyncMock(side_effect=BadRequest("Chat not found"))
+    tc.app.bot.set_my_commands = AsyncMock(side_effect=NetworkError("down"))
+
+    await tc._publish_commands()  # doesn't raise
+
+    tc.app.bot.set_my_commands.assert_awaited_once()  # tried despite the deletes
+    assert "command menu" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_run_polling_publishes_commands_and_still_shuts_down(monkeypatch):
+    import asyncio
+
+    _skill(monkeypatch)
+    tc, _ = make_telegram_channel()
+    tc.commands = _registry("help")
+    tc.app = AsyncMock()
+
+    task = asyncio.ensure_future(tc.run_polling())
+    await asyncio.sleep(0.05)
+    tc.app.bot.set_my_commands.assert_awaited_once()
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    tc.app.shutdown.assert_awaited_once()
 
 
 # --- error_handler ---
