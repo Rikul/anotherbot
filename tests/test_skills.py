@@ -331,3 +331,37 @@ def test_skill_file_listing_prunes_hidden_dirs_and_stops_at_cap(dirs, monkeypatc
     out = UseSkillTool.call(name="big")
     assert "- refs/r0.md\n- refs/r1.md\n- …" in out
     assert ".venv" not in out and "__pycache__" not in out and "r3.md" not in out
+
+
+def _help_registry(*names):
+    from unittest.mock import AsyncMock
+
+    from app.channels.commands import BotCommand, CommandRegistry, help_cmd
+
+    registry = CommandRegistry()
+    for name in names:
+        registry.register(BotCommand(name, f"{name} help", AsyncMock()))
+    registry.register(BotCommand("help", "Show commands.", help_cmd(registry)))
+    return registry
+
+
+@pytest.mark.asyncio
+async def test_help_lists_the_shipped_skills():
+    text = await _help_registry("status").execute("help")
+    assert "/status — status help" in text
+    assert "Skills (/<name> [request]):" in text
+    assert "/code-review — " in text and "/long-tasks — " in text
+    assert "— skill: " not in text
+
+
+@pytest.mark.asyncio
+async def test_help_leaves_out_a_skill_shadowed_by_a_command():
+    text = await _help_registry("planning").execute("help")
+    assert text.count("/planning — ") == 1
+    assert "/planning — planning help" in text
+
+
+@pytest.mark.asyncio
+async def test_help_has_no_skills_section_without_skills(monkeypatch):
+    monkeypatch.setattr(skills, "discover_skills", dict)
+    assert "Skills" not in await _help_registry("status").execute("help")
