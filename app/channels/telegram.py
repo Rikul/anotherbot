@@ -31,6 +31,7 @@ log = logging.getLogger(__name__)
 MAX_TG_LENGTH = 2048
 _COMMAND_NAME_RE = re.compile(r"^[a-z0-9_]{1,32}$")
 _MENU_DESCRIPTION_CHARS = 40
+_NO_DESCRIPTION = "<no description>"  # Telegram rejects an empty one
 _HYPHEN_PREFIX = "tg_"  # Telegram rejects hyphens: code-review is tg_code_review
 
 
@@ -51,7 +52,7 @@ def _from_menu_name(content: str) -> str:
 def _menu_description(description: str) -> str:
     """First clause, short: in the menu a long description hides the command name."""
     text = description.removeprefix("skill: ")
-    text = re.split(r"(?<=[.;])\s| - ", text, maxsplit=1)[0].rstrip(".;")
+    text = re.split(r"(?<=[.;])\s| - ", text, maxsplit=1)[0].strip(" .;")
     if len(text) <= _MENU_DESCRIPTION_CHARS:
         return text
     cut = text[: _MENU_DESCRIPTION_CHARS - 1].rsplit(" ", 1)[0]
@@ -67,7 +68,7 @@ def bot_commands(registry: CommandRegistry) -> list[BotCommand]:
     entries.append(("whoami", "Show your Telegram user ID."))
     entries += [(n, d) for n, d in skill_completions(registry) if n != "whoami"]
     commands = [
-        BotCommand(_menu_name(name), _menu_description(description or name))
+        BotCommand(_menu_name(name), _menu_description(description) or _NO_DESCRIPTION)
         for name, description in entries
         if _COMMAND_NAME_RE.match(_menu_name(name))
     ]

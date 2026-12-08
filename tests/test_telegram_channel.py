@@ -281,6 +281,23 @@ def test_menu_description_is_short_enough_to_leave_room_for_the_name(
     assert short.strip("…")  # never empty: Telegram rejects that
 
 
+@pytest.mark.parametrize("description", ["", " ", ".", "...", " - x"])
+def test_a_skill_without_a_usable_description_doesnt_break_the_menu(
+    monkeypatch, description
+):
+    """Telegram rejects the whole list if one description is empty."""
+    from app.channels.commands import CommandRegistry
+    from app.channels.telegram import bot_commands
+
+    monkeypatch.setattr(
+        "app.channels.commands.skills.discover_skills",
+        lambda: {"notes": SimpleNamespace(name="notes", description=description)},
+    )
+    commands = bot_commands(CommandRegistry())
+    entries = [(c.command, c.description) for c in commands]
+    assert ("notes", "<no description>") in entries
+
+
 def test_bot_commands_leaves_out_a_name_too_long_for_telegram(monkeypatch):
     from app.channels.telegram import bot_commands
 
