@@ -59,6 +59,7 @@ class CliAgent(Agent):
 
     trace_label = "cli"
     saves_trajectories = True
+    prompts_for_tools = True
     ui: CliUI | None = None
 
     def __init__(

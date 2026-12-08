@@ -561,6 +561,8 @@ def test_sys_prompt_names_restricted_tool_mode():
     assert "## Tool Mode: readonly" in prompt
     assert "/ask" in prompt
     assert "## Tool Mode" not in get_default_sys_prompt({})
+    bot = get_default_sys_prompt({"tool_mode": "readonly", "can_prompt": False})
+    assert "/yolo" in bot and "/ask" not in bot.split("## Tool Mode")[1].split("##")[0]
 
 
 def test_restricted_mode_is_none_with_all_tools():

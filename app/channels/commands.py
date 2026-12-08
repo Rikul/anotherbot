@@ -14,7 +14,7 @@ from typing import Any, Callable, Awaitable, Protocol, TYPE_CHECKING
 from .. import config
 from ..core import mcp_manager as mcp
 from ..core import runtime
-from ..core.toolsets import AGENT_MODES, AUTO_APPROVE_MODES, TOOLSETS
+from ..core.toolsets import AGENT_MODES, AUTO_APPROVE_MODES, PROMPTING_MODES, TOOLSETS
 from ..infra import skills, tracer
 from .channel import ChannelType
 
@@ -30,6 +30,7 @@ class ConversationAgent(Protocol):  # pylint: disable=too-few-public-methods
     conversation_id: int
     toolsets: tuple[str, ...]
     auto_approve: bool
+    prompts_for_tools: bool
 
     def set_toolsets(self, toolsets: tuple[str, ...]) -> None:
         """Give the model these toolsets from the next turn on."""
@@ -93,6 +94,11 @@ class CommandRegistry:
     def list(self) -> list[BotCommand]:
         """Return the registered commands in registration order."""
         return list(self._commands.values())
+
+
+async def answered_elsewhere(_args: str = "") -> str:
+    """Handler for a command listed here but answered before the registry."""
+    return "That command isn't available here."
 
 
 def help_cmd(registry: CommandRegistry) -> CommandHandler:
@@ -247,6 +253,7 @@ def toolset_cmd(agent: ConversationAgent) -> CommandHandler:
                 f"  /{m} — {' + '.join(sets)}"
                 + (", no permission prompts" if m in AUTO_APPROVE_MODES else "")
                 for m, sets in AGENT_MODES.items()
+                if agent.prompts_for_tools or m not in PROMPTING_MODES
             ]
             lines.append(
                 "Toolsets (/toolset <name> [name …]; a mode name works too; "
@@ -494,20 +501,26 @@ def build_command_registry(
         BotCommand(
             "status", "Show bot status.", make_status_cmd(status_channel, agent)
         ),
-        BotCommand(
-            "ask",
-            "Every tool, asking before running one (the default; not the TUI).",
-            tool_mode_cmd(agent, "ask"),
+        *(
+            (
+                BotCommand(
+                    "ask",
+                    "Every tool, asking before running one.",
+                    tool_mode_cmd(agent, "ask"),
+                ),
+            )
+            if agent.prompts_for_tools
+            else ()
         ),
         BotCommand(
             "yolo",
-            "Every tool, no permission prompts (like -y).",
+            "Every tool, no permission prompts.",
             tool_mode_cmd(agent, "yolo"),
         ),
         BotCommand(
             "readonly",
             "Read files and git, plus its own todo list; no file writes, shell, "
-            "web or MCP (TUI default).",
+            "web or MCP.",
             tool_mode_cmd(agent, "readonly"),
         ),
         BotCommand(

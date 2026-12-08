@@ -100,7 +100,7 @@ def get_default_sys_prompt(context: dict | None = None) -> str:
 - Current Channel: {channel}{conv_line}
 """
 
-    sys_prompt += _tool_mode_section(ctx.get("tool_mode"))
+    sys_prompt += _tool_mode_section(ctx.get("tool_mode"), ctx.get("can_prompt", True))
     sys_prompt += skills_prompt_section()
     sys_prompt += _memories_section()
 
@@ -108,7 +108,7 @@ def get_default_sys_prompt(context: dict | None = None) -> str:
     return sys_prompt
 
 
-def _tool_mode_section(mode: str | None) -> str:
+def _tool_mode_section(mode: str | None, can_prompt: bool = True) -> str:
     """Tell the model its tools are restricted (e.g. ``readonly``).
 
     Without this it may call a tool it isn't given this turn (one it used
@@ -118,13 +118,17 @@ def _tool_mode_section(mode: str | None) -> str:
     """
     if not mode:
         return ""
+    switch = (
+        "/ask (tools with permission prompts) or /yolo (no prompts)"
+        if can_prompt
+        else "/yolo (every tool)"
+    )
     return f"""
 ## Tool Mode: {mode}
 Only the tools in your tool list are available in this mode; tools used earlier \
 in this conversation may not be. Never call a tool that is not in your tool list. \
 If the request needs one (for example writing files, running commands or web \
-access), say what you would do and ask the user to switch modes: /ask (tools \
-with permission prompts) or /yolo (no prompts).
+access), say what you would do and ask the user to switch modes: {switch}.
 """
 
 
@@ -257,8 +261,10 @@ class Agent(ABC):
     # Agents that store each turn's trajectory (see ``_save_trajectory``)
     # collect per-call stats in ``_llm_calls``; others skip that work.
     saves_trajectories = False
-    # Skip permission prompts (CliAgent: -y or /yolo). Other agents never ask.
+    # Skip permission prompts (CliAgent: -y or /yolo).
     auto_approve = False
+    # Whether this agent can ask before running a tool (only CliAgent can).
+    prompts_for_tools = False
 
     def __init__(self, max_iterations: int = 250) -> None:
         self.client = Client().get_client()
@@ -298,7 +304,9 @@ class Agent(ABC):
 
     def mode_name(self) -> str:
         """This agent's mode name, or its toolsets joined by '+'."""
-        return mode_name(self.toolsets, self.auto_approve)
+        if self.prompts_for_tools:
+            return mode_name(self.toolsets, self.auto_approve)
+        return mode_name(self.toolsets, tuple(self.toolsets) == AGENT_MODES["yolo"])
 
     def restricted_mode(self) -> str | None:
         """This agent's mode name when its tools are restricted, else None."""
