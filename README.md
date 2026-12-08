@@ -137,11 +137,11 @@ There is no `cli` subcommand: running without a command starts the CLI agent. `-
 | Shift+Tab | Toggle auto-approve for tool calls |
 | Ctrl+C | Interrupt the running turn (kills a running `bash` command; a file or web tool already running is left to finish, and the next tool call waits for it); otherwise clear the input, twice to quit |
 | Ctrl+D | Quit (on an empty input) |
-| PageUp / PageDown | Scroll the conversation |
+| Wheel or touchpad swipe, PageUp / PageDown | Scroll the conversation |
 | Ctrl+L | Clear the conversation pane |
 | `//text` | Send a message that starts with `/` |
 
-The TUI leaves the mouse to the terminal, so you can select text and zoom (Ctrl+wheel) as usual. It asks the terminal not to turn the mouse wheel into Up/Down keys (which would step through prompt history), so in terminals that honour that the wheel does nothing in the TUI; use PageUp/PageDown to scroll.
+The TUI captures the mouse so the wheel and touchpad can scroll the conversation. Drag over the conversation to select text: releasing the button copies it to the clipboard (via OSC 52, like `/copy`) and clears the highlight. Dragging to the top or bottom edge of the conversation scrolls it. Shift+drag is still your terminal's own selection, for anything outside the conversation. Ctrl+wheel doesn't zoom in the TUI, so use your terminal's keyboard shortcut for that.
 
 Tool permission prompts replace the input box and take one key: `y` yes, `n` no (Enter and Escape don't answer, so a message being sent can't approve a tool), `a` always allow this tool for the session, `!` approve everything, Ctrl+C interrupts the turn. The status bar shows the model, the conversation, the approval mode and the session's token count; each turn ends with its duration, steps and tokens.
 
