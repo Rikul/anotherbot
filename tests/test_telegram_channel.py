@@ -253,7 +253,32 @@ def test_bot_commands_lists_commands_whoami_and_valid_skills(monkeypatch):
         "tg_code_review",
     ]
     assert commands[0].description == "status help"
-    assert len(commands[-1].description) == 256
+    assert len(commands[-1].description) <= 40
+
+
+@pytest.mark.parametrize(
+    "description, expected",
+    [
+        ("Show available commands.", "Show available commands"),
+        ("Get or set model. Usage: /model [name]", "Get or set model"),
+        ("skill: Review code for real bugs - the local tree", "Review code for real bugs"),
+        (
+            "Read files and git, plus its own todo list; no file writes",
+            "Read files and git, plus its own todo…",
+        ),
+        ("x" * 60, "…"),
+    ],
+)
+def test_menu_description_is_short_enough_to_leave_room_for_the_name(
+    description, expected
+):
+    from app.channels.telegram import _menu_description
+
+    short = _menu_description(description)
+    assert len(short) <= 40
+    if expected != "…":
+        assert short == expected
+    assert short.strip("…")  # never empty: Telegram rejects that
 
 
 def test_bot_commands_leaves_out_a_name_too_long_for_telegram(monkeypatch):
