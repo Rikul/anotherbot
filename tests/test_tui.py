@@ -916,6 +916,105 @@ async def test_transcript_change_cancels_the_selection(tui):
         await asyncio.wait_for(runner, 3)
 
 
+@pytest.mark.asyncio
+async def test_press_on_a_wide_character_line_selects_the_right_text(tui):
+    from prompt_toolkit.input import create_pipe_input
+
+    written = io.StringIO()
+    with create_pipe_input() as pipe:
+        runner = await _with_lines(tui, pipe, written)
+        tui.print(Text("日本語 text"))
+        await asyncio.sleep(0.2)
+        last = tui.output_control.height
+        await _send(pipe, _press(5, last))  # column 4: 語
+        await _send(pipe, _drag(8, last))  # column 7: t
+        await _send(pipe, _release(8, last))
+        assert osc52_copy("語 t") in written.getvalue()
+
+        await _send(pipe, "\x04")
+        await asyncio.wait_for(runner, 3)
+
+
+@pytest.mark.asyncio
+async def test_other_buttons_during_a_drag_dont_end_it(tui):
+    from prompt_toolkit.input import create_pipe_input
+
+    written = io.StringIO()
+    with create_pipe_input() as pipe:
+        runner = await _with_lines(tui, pipe, written)
+        last = tui.output_control.height
+        await _send(pipe, _press(1, last))
+        await _send(pipe, _drag(4, last))
+        await _send(pipe, f"\x1b[<2;4;{last}M\x1b[<2;4;{last}m")  # right click
+        assert "\x1b]52;" not in written.getvalue()
+        await _send(pipe, _drag(6, last))
+        await _send(pipe, _release(6, last))
+        assert osc52_copy("line 9") in written.getvalue()
+
+        await _send(pipe, "\x04")
+        await asyncio.wait_for(runner, 3)
+
+
+@pytest.mark.asyncio
+async def test_motion_without_a_button_ends_a_drag_whose_release_was_missed(tui):
+    from prompt_toolkit.input import create_pipe_input
+
+    written = io.StringIO()
+    with create_pipe_input() as pipe:
+        runner = await _with_lines(tui, pipe, written)
+        last = tui.output_control.height
+        await _send(pipe, _press(1, last))
+        await _send(pipe, _drag(4, last))
+        await _send(pipe, f"\x1b[<35;9;{last}M")
+        assert osc52_copy("line") in written.getvalue()
+        assert tui.output_control._anchor is None
+
+        await _send(pipe, "\x04")
+        await asyncio.wait_for(runner, 3)
+
+
+@pytest.mark.asyncio
+async def test_a_drag_arriving_all_at_once_is_still_copied(tui):
+    """Press, drag and release can arrive before a render (e.g. over SSH)."""
+    from prompt_toolkit.input import create_pipe_input
+
+    written = io.StringIO()
+    with create_pipe_input() as pipe:
+        runner = await _with_lines(tui, pipe, written)
+        last = tui.output_control.height
+        await _send(pipe, _press(1, last) + _drag(4, last) + _release(4, last))
+        assert osc52_copy("line") in written.getvalue()
+        assert tui.output_control._anchor is None
+
+        await _send(pipe, "\x04")
+        await asyncio.wait_for(runner, 3)
+
+
+@pytest.mark.asyncio
+async def test_releasing_a_whitespace_selection_clears_the_highlight(tui):
+    from prompt_toolkit.input import create_pipe_input
+
+    written = io.StringIO()
+    with create_pipe_input() as pipe:
+        runner = await _with_lines(tui, pipe, written)
+        tui.print(Text("a      b"))
+        await asyncio.sleep(0.2)
+        last = tui.output_control.height
+        await _send(pipe, _press(3, last))
+        await _send(pipe, _drag(6, last))
+        assert ";7m" in written.getvalue()
+        before = len(written.getvalue())
+        await _send(pipe, _release(6, last))
+        assert "\x1b]52;" not in written.getvalue()
+        assert tui.output_control._selection() is None
+        redrawn = written.getvalue()[before:]
+        assert redrawn  # redrawn, without waiting for something else to
+        assert ";7m" not in redrawn
+
+        await _send(pipe, "\x04")
+        await asyncio.wait_for(runner, 3)
+
+
 def test_char_at_column_counts_wide_characters():
     from app.cli.tui_text import _char_at_column
 

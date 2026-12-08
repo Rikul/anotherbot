@@ -421,6 +421,8 @@ class _OutputControl(UIControl):  # pylint: disable=too-many-instance-attributes
         ):
             self._anchor = self._cursor = (index, mouse_event.position.x)
             self._epoch = self.tui.transcript.epoch
+            # Now, not after the next render: the release may already be queued.
+            self.route_drag(self.tui.app)
             return None
         return NotImplemented
 
@@ -441,13 +443,14 @@ class _OutputControl(UIControl):  # pylint: disable=too-many-instance-attributes
     def _drag_event(self, mouse_event: MouseEvent) -> None:
         """A mouse event during a drag; its position is on the screen."""
         kind = mouse_event.event_type
+        button = mouse_event.button
         if kind == MouseEventType.SCROLL_UP:
             self.tui.scroll(_WHEEL_LINES)
         elif kind == MouseEventType.SCROLL_DOWN:
             self.tui.scroll(-_WHEEL_LINES)
-        elif (
-            kind == MouseEventType.MOUSE_MOVE and mouse_event.button == MouseButton.LEFT
-        ):
+        elif button not in (MouseButton.LEFT, MouseButton.NONE):
+            pass  # another button: the left one is still held
+        elif kind == MouseEventType.MOUSE_MOVE and button == MouseButton.LEFT:
             self._drag_to(mouse_event.position)
         else:  # the release, or a sign that it was missed (outside the terminal)
             if kind == MouseEventType.MOUSE_UP:
