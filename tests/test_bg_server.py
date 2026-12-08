@@ -295,6 +295,21 @@ async def test_scheduled_tasks_gets_channels_keyed_by_delivery_channel_string():
     assert kwargs["mqs"].get("discord") is dc_mq
 
 
+def test_telegram_channel_gets_the_agents_command_registry(monkeypatch):
+    import app.config as config
+    from app.bg_server import telegram_channel_agent
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:abc")
+    config.load()
+    with (
+        patch("app.bg_server.BackgroundAgent") as MockAgent,
+        patch("app.channels.telegram.ApplicationBuilder"),
+    ):
+        channel, agent, _ = telegram_channel_agent()
+    assert agent is MockAgent.return_value
+    assert channel.commands is agent.registry  # published as the command menu
+
+
 def test_web_channel_gets_the_agents_command_registry(monkeypatch):
     import app.config as config
     from app.bg_server import web_channel_agent

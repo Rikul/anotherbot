@@ -2,8 +2,18 @@
 
 import asyncio
 import logging
+import re
 
-from telegram import Update, constants
+from telegram import (
+    BotCommand,
+    BotCommandScopeAllChatAdministrators,
+    BotCommandScopeAllGroupChats,
+    BotCommandScopeAllPrivateChats,
+    BotCommandScopeChat,
+    Update,
+    constants,
+)
+from telegram.error import TelegramError
 from telegram.ext import (
     ApplicationBuilder,
     ContextTypes,
@@ -13,11 +23,62 @@ from telegram.ext import (
 
 from .message_queue import MessageQueue
 from .channel import Channel, ChannelType
+from .commands import CommandRegistry, skill_completions
 from .message import OutgoingMessage, IncomingMessage
 
 log = logging.getLogger(__name__)
 
 MAX_TG_LENGTH = 2048
+_COMMAND_NAME_RE = re.compile(r"^[a-z0-9_]{1,32}$")
+_MENU_DESCRIPTION_CHARS = 40
+_NO_DESCRIPTION = "<no description>"  # Telegram rejects an empty one
+_HYPHEN_PREFIX = "tg_"  # Telegram rejects hyphens: code-review is tg_code_review
+
+
+def _menu_name(name: str) -> str:
+    """``name`` as Telegram accepts it."""
+    return f"{_HYPHEN_PREFIX}{name.replace('-', '_')}" if "-" in name else name
+
+
+def _from_menu_name(content: str) -> str:
+    """Undo ``_menu_name`` in a command. Skill names have no underscores."""
+    first = content.split(maxsplit=1)[0] if content else ""
+    if not first.startswith(f"/{_HYPHEN_PREFIX}"):
+        return content
+    name = first[len(_HYPHEN_PREFIX) + 1 :].replace("_", "-")
+    return f"/{name}{content[len(first) :]}"
+
+
+def _menu_description(description: str) -> str:
+    """First clause, short: in the menu a long description hides the command name."""
+    text = description.removeprefix("skill: ")
+    text = re.split(r"(?<=[.;])\s| - ", text, maxsplit=1)[0].strip(" .;")
+    if len(text) <= _MENU_DESCRIPTION_CHARS:
+        return text
+    cut = text[: _MENU_DESCRIPTION_CHARS - 1].rsplit(" ", 1)[0]
+    return f"{cut.rstrip(' ,')}…"
+
+
+def bot_commands(registry: CommandRegistry) -> list[BotCommand]:
+    """The command menu: registered commands, ``/whoami``, then skills.
+
+    A name too long for Telegram is left out (it still works when typed).
+    """
+    entries = [(c.name, c.description) for c in registry.list()]
+    entries.append(("whoami", "Show your Telegram user ID."))
+    entries += [(n, d) for n, d in skill_completions(registry) if n != "whoami"]
+    commands = [
+        BotCommand(_menu_name(name), _menu_description(description) or _NO_DESCRIPTION)
+        for name, description in entries
+        if _COMMAND_NAME_RE.match(_menu_name(name))
+    ]
+    if len(commands) > constants.BotCommandLimit.MAX_COMMAND_NUMBER:
+        log.warning(
+            "Telegram allows %d commands; leaving out %d",
+            constants.BotCommandLimit.MAX_COMMAND_NUMBER,
+            len(commands) - constants.BotCommandLimit.MAX_COMMAND_NUMBER,
+        )
+    return commands[: constants.BotCommandLimit.MAX_COMMAND_NUMBER]
 
 
 class TelegramChannel(Channel):
@@ -36,6 +97,7 @@ class TelegramChannel(Channel):
         self.mq = mq
         self.stopped = False
         self.app = None  # telegram Application, built in start()
+        self.commands: CommandRegistry | None = None  # for the command menu
         mq.register(self, self.send_message)
 
     @property
@@ -79,7 +141,10 @@ class TelegramChannel(Channel):
             return
 
         if update.message and update.message.text:
-            content = update.message.text.strip()
+            content = self._without_bot_name(update.message.text.strip())
+            if content is None:
+                return
+            content = _from_menu_name(content)
             if content.startswith("/"):
                 cmd_name = content[1:].split(maxsplit=1)[0].lower()
                 metadata = {"chat_id": update.effective_chat.id}
@@ -111,6 +176,19 @@ class TelegramChannel(Channel):
                         content=content, channel=ChannelType.TELEGRAM, metadata=metadata
                     )
                 )
+
+    def _without_bot_name(self, content: str) -> str | None:
+        """``/status@this_bot x`` as ``/status x``; ``None`` if for another bot.
+
+        Telegram adds the bot's name to commands tapped in a group's menu.
+        """
+        first = content.split(maxsplit=1)[0] if content else ""
+        name, at, target = first.partition("@")
+        if not at:
+            return content
+        if target.lower() != (self.app.bot.username or "").lower():
+            return None
+        return name + content[len(first) :]
 
     async def send_message(self, message: OutgoingMessage) -> None:
         # Called by the MessageQueue for each outgoing message on this channel.
@@ -181,8 +259,34 @@ class TelegramChannel(Channel):
         await self.app.start()
         await self.app.updater.start_polling()
         try:
+            await self._publish_commands()
             await asyncio.Event().wait()
         finally:
             await self.app.updater.stop()
             await self.app.stop()
             await self.app.shutdown()
+
+    async def _publish_commands(self) -> None:
+        """Set the bot's command menu. Best-effort: the bot works without one.
+
+        Telegram keeps commands per scope, on the bot token, and a narrower
+        scope wins over the default one. So commands an earlier app set on this
+        token are cleared first, or they would keep hiding these.
+        """
+        if self.commands is None:
+            return
+        scopes = [
+            BotCommandScopeAllPrivateChats(),
+            BotCommandScopeAllGroupChats(),
+            BotCommandScopeAllChatAdministrators(),
+            *(BotCommandScopeChat(chat_id) for chat_id in self.allow_from),
+        ]
+        for scope in scopes:
+            try:
+                await self.app.bot.delete_my_commands(scope=scope)
+            except TelegramError as e:  # e.g. a chat the bot hasn't seen yet
+                log.debug("Couldn't clear Telegram commands for %s: %s", scope, e)
+        try:
+            await self.app.bot.set_my_commands(bot_commands(self.commands))
+        except TelegramError as e:
+            log.warning("Couldn't set the Telegram command menu: %s", e)

@@ -52,6 +52,7 @@ log = logging.getLogger(__name__)
 CommandHandler = Callable[[str], Awaitable[str]]
 
 _STARTUP_TIME: datetime = datetime.now()
+SKILL_PREFIX = "skill: "
 
 
 @dataclass
@@ -95,12 +96,19 @@ class CommandRegistry:
 
 
 def help_cmd(registry: CommandRegistry) -> CommandHandler:
-    """Build ``/help``, which lists every command in ``registry``."""
+    """Build ``/help``, which lists every command in ``registry`` and the skills."""
 
     async def _help(_args: str = "") -> str:
         lines = ["Available commands:"]
         for cmd in registry.list():
             lines.append(f"/{cmd.name} — {cmd.description}")
+        skill_entries = skill_completions(registry)
+        if skill_entries:
+            lines += ["", "Skills (/<name> [request]):"]
+            lines += [
+                f"/{name} — {description.removeprefix(SKILL_PREFIX)}"
+                for name, description in skill_entries
+            ]
         return "\n".join(lines)
 
     return _help
@@ -115,7 +123,7 @@ def skill_completions(registry: CommandRegistry) -> list[tuple[str, str]]:
     """(name, description) of each skill not shadowed by a registered command."""
     taken = {c.name for c in registry.list()}
     return [
-        (s.name, f"skill: {s.description}")
+        (s.name, f"{SKILL_PREFIX}{s.description}")
         for s in skills.discover_skills().values()
         if s.name not in taken
     ]
