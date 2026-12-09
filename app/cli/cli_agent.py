@@ -8,7 +8,7 @@ from typing import Protocol
 
 from ..channels.channel import ChannelType
 from ..core import runtime
-from ..core.agent import Agent, MAX_CONTEXT_MESSAGES, get_default_sys_prompt
+from ..core.agent import ChatAgent, MAX_CONTEXT_MESSAGES, get_default_sys_prompt
 from ..core.tool_calls import is_read_only
 from ..infra.conversations import ConversationStore
 from ..infra.message_history import MessageHistory
@@ -48,7 +48,7 @@ class CliUI(Protocol):
         """Ask whether a tool call may run."""
 
 
-class CliAgent(Agent):
+class CliAgent(ChatAgent):
     """Terminal agent: prints thinking text and replies, and asks before each tool call.
 
     Args:
@@ -119,6 +119,12 @@ class CliAgent(Agent):
             self.ui.tool_result(tool_call.function.name, result)
         return result
 
+    async def _on_helper_tool_result(
+        self, label: str, tool_name: str, result: str
+    ) -> None:
+        if self.ui:
+            self.ui.tool_result(tool_name, result)
+
     async def _on_response(self, content: str | None) -> None:
         if content and content.strip():
             if self.ui:
@@ -146,8 +152,11 @@ class CliAgent(Agent):
             [{"role": "system", "content": system_context}] if system_context else []
         )
         session_messages = system + self.messages[:] + [user_msg]
-        turn_start = len(session_messages) - 1
-        started_at = datetime.now()
+        turn = {
+            "session_messages": session_messages,
+            "turn_start": len(session_messages) - 1,
+            "started_at": datetime.now(),
+        }
         self.tracer.start_turn(session_messages, self.conversation_id)
         if self.tracer.enabled() and self.tracer.path:
             runtime.set("last_trace", self.tracer.path.name)
@@ -157,28 +166,13 @@ class CliAgent(Agent):
         except asyncio.CancelledError:
             # Ctrl+C in the TUI: keep the stored history and the in-memory
             # context consistent (the user message is already saved).
-            self.messages.append({"role": "user", "content": placeholder_content})
-            self.messages.append({"role": "assistant", "content": INTERRUPTED_REPLY})
-            self.history.add_message(
-                "assistant", INTERRUPTED_REPLY, self.conversation_id
-            )
+            self._store_unfinished_turn(placeholder_content, INTERRUPTED_REPLY, **turn)
+            raise
+        except Exception as e:
+            self._store_unfinished_turn(placeholder_content, f"[Error: {e}]", **turn)
             raise
 
-        self.messages.append({"role": "user", "content": placeholder_content})
-        self.messages.append({"role": "assistant", "content": final_content})
-        message_id = self.history.add_message(
-            "assistant", final_content, self.conversation_id
-        )
-        self._save_trajectory(
-            store=self.store,
-            message_id=message_id,
-            conversation_id=self.conversation_id,
-            channel=self.channel_str,
-            session_messages=session_messages,
-            turn_start=turn_start,
-            started_at=started_at,
-        )
-        self.store.touch(self.conversation_id)
+        self._store_turn(placeholder_content, final_content, **turn)
 
         if self.store.count_user_messages(self.conversation_id) == 1:
             conv = self.store.get(self.conversation_id)

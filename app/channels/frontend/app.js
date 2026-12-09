@@ -693,13 +693,13 @@
         newConvBtn.title = locked ? SWITCH_LOCKED : 'New conversation';
         convListEl.classList.toggle('locked', locked);
         convListEl.title = locked ? SWITCH_LOCKED : '';
-        const label = stopping ? 'Stopping after the current step…' : 'Stop';
+        const label = stopping ? 'Stopping…' : 'Stop';
         stopBtn.title = label;
         stopBtn.setAttribute('aria-label', label);
     }
 
-    // Stopping takes effect after the agent's current step (model call or tool
-    // batch), so the button reads "Stopping…" until the turn actually ends.
+    // The server cancels the turn (model call, tools, helper agents) at once;
+    // the button reads "Stopping…" until the turn's busy: false arrives.
     stopBtn.addEventListener('click', () => {
         if (!ws || ws.readyState !== WebSocket.OPEN || stopping) return;
         ws.send(JSON.stringify({ type: 'message', content: '/stop' }));

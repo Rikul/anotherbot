@@ -716,7 +716,7 @@ async def test_stop_during_turn_sets_flag_immediately_and_is_not_queued():
     assert ch.has_stopped is True  # seen by the running loop, not after it
     assert mq.incoming.empty()
     ws.send_json.assert_called_once_with(
-        {"type": "system", "content": "Stopping after the current step…"}
+        {"type": "system", "content": "Stopping…"}
     )
 
 

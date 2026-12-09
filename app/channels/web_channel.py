@@ -532,14 +532,15 @@ class WebChannel(Channel):
     def _request_stop(self) -> str:
         """Ask the running turn to stop; returns the reply for the requester.
 
-        The agent loop checks the flag between steps, so the turn ends after
-        the current model call / tool batch. When idle the flag is left alone.
+        ``BackgroundAgent`` watches the flag and cancels the turn (model call,
+        tools, helper agents) within ``STOP_POLL_SECS``. When idle the flag is
+        left alone.
         """
         if not self._turn_running:
             return "Nothing to stop."
         self.stopped = True
         self._stop_requested = True
-        return "Stopping after the current step…"
+        return "Stopping…"
 
     @staticmethod
     def _busy_frame(

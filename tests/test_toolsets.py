@@ -119,7 +119,9 @@ async def test_helper_agent_tool_passes_toolset():
     helper.run = AsyncMock(return_value="ok")
     with patch("app.core.helper_agent.HelperAgent", return_value=helper) as cls:
         assert await HelperAgentTool.call(prompt="p", toolset="read_only") == "ok"
-    cls.assert_called_once_with(system_prompt=None, toolsets=("read_only",))
+    cls.assert_called_once_with(
+        system_prompt=None, toolsets=("read_only",), parent=None
+    )
 
 
 @pytest.mark.asyncio

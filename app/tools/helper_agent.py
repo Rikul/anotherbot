@@ -2,6 +2,7 @@
 
 from ..core.tool import Tool
 from ..core.toolsets import TOOLSETS
+from ..core.turn_context import current_agent
 from ..infra.app_logging import log
 
 # Toolsets the model may give a helper: those whose members are all built-in
@@ -69,13 +70,16 @@ class HelperAgentTool(Tool):
         # Lazy: core.helper_agent -> core.agent -> tool_calls -> this module.
         from ..core.helper_agent import HelperAgent  # pylint: disable=import-outside-toplevel
 
-        if toolset is None:
-            agent = HelperAgent(system_prompt=system_prompt)
-        elif toolset in HELPER_TOOLSET_CHOICES:
-            agent = HelperAgent(system_prompt=system_prompt, toolsets=(toolset,))
-        else:
+        if toolset is not None and toolset not in HELPER_TOOLSET_CHOICES:
             return (
                 f"Error: unknown toolset {toolset!r}; "
                 f"choose one of {', '.join(HELPER_TOOLSET_CHOICES)}."
             )
+        # The agent whose turn made this call: the helper reports its
+        # activity there and stops when that turn is stopped.
+        agent = HelperAgent(
+            system_prompt=system_prompt,
+            toolsets=(toolset or "helper",),
+            parent=current_agent(),
+        )
         return await agent.run(prompt)
