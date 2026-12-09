@@ -451,3 +451,26 @@ async def test_stop_counts_even_if_the_loop_swallows_the_cancel(web_agent):
     web.stopped = True
     with pytest.raises(TurnStopped):
         await asyncio.wait_for(task, timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_stop_ends_in_bounded_time_if_the_loop_ignores_the_cancel(web_agent):
+    from app.core.agent import TurnStopped
+
+    agent, web, _mq, _store, _client = web_agent
+    release = asyncio.Event()
+
+    async def ignores_cancel():
+        while not release.is_set():
+            try:
+                await asyncio.sleep(100)
+            except asyncio.CancelledError:
+                continue  # keeps working
+
+    with patch("app.core.background_agent.CANCEL_WAIT_SECS", 0.1):
+        task = asyncio.create_task(agent._run_stoppable(ignores_cancel()))
+        await asyncio.sleep(0.05)
+        web.stopped = True
+        with pytest.raises(TurnStopped):
+            await asyncio.wait_for(task, timeout=2)
+    release.set()
