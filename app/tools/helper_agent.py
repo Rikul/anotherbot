@@ -47,6 +47,14 @@ class HelperAgentTool(Tool):
                                 "constraints for the helper agent."
                             ),
                         },
+                        "name": {
+                            "type": "string",
+                            "description": (
+                                "Optional short name for the helper (2-4 words, "
+                                "e.g. 'docs research'), shown to the user next to "
+                                "its activity. Useful when running several helpers."
+                            ),
+                        },
                         "toolset": {
                             "type": "string",
                             "enum": list(HELPER_TOOLSET_CHOICES),
@@ -64,7 +72,9 @@ class HelperAgentTool(Tool):
         }
 
     @staticmethod
-    async def call(prompt: str, system_prompt: str = None, toolset: str = None) -> str:
+    async def call(
+        prompt: str, system_prompt: str = None, toolset: str = None, name: str = None
+    ) -> str:
         """Run ``prompt`` in a new ``HelperAgent`` and return its final answer."""
         log.info("helper_agent tool called with prompt: %s", prompt)
         # Lazy: core.helper_agent -> core.agent -> tool_calls -> this module.
@@ -81,5 +91,6 @@ class HelperAgentTool(Tool):
             system_prompt=system_prompt,
             toolsets=(toolset or "helper",),
             parent=current_agent(),
+            name=name,
         )
         return await agent.run(prompt)

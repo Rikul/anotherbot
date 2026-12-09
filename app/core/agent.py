@@ -42,6 +42,8 @@ STOPPED_REPLY = "[Stopped by user]"
 # Said (and stored) when a turn ends with no text: the model's reply stayed
 # empty after the retries, or the turn ran out of iterations mid-task.
 EMPTY_REPLY = "[The model returned an empty reply]"
+# Longest helper agent name shown (``Agent.next_helper_label``).
+MAX_HELPER_NAME_CHARS = 40
 MAX_ITERATIONS_REPLY = (
     "[Stopped after {n} steps without a final reply (max iterations)]"
 )
@@ -304,8 +306,8 @@ class Agent(ABC):
         self._allowed_tools: set[str] | None = None
         # Set when the turn ended early because _should_stop() said so.
         self._stopped = False
-        # Helper agents started this turn, to number them ("helper 1", …).
-        self._helper_seq = 0
+        # Names of the helper agents started this turn, kept unique.
+        self._helper_labels: set[str] = set()
 
     def tool_specs(self) -> list[dict]:
         """Specs of the tools in this agent's toolsets (MCP ones as connected now)."""
@@ -466,10 +468,24 @@ class Agent(ABC):
 
     # --- helper agents started by this agent's tool calls ---
 
-    def next_helper_label(self) -> str:
-        """A name for a new helper agent of this turn: "helper 1", "helper 2", …"""
-        self._helper_seq += 1
-        return f"helper {self._helper_seq}"
+    def next_helper_label(self, name: str | None = None) -> str:
+        """A unique name for a new helper agent of this turn.
+
+        ``name`` (chosen by the model) is cleaned to one short line; a name
+        used before this turn gets " 2", " 3", …. Without one: "helper 1",
+        "helper 2", ….
+        """
+        # control characters (newlines, escapes) become spaces
+        base = "".join(c if c.isprintable() else " " for c in (name or ""))
+        base = " ".join(base.split())
+        base = base[:MAX_HELPER_NAME_CHARS].strip()
+        n = 1
+        label = base or "helper 1"
+        while label in self._helper_labels:
+            n += 1
+            label = f"{base} {n}" if base else f"helper {n}"
+        self._helper_labels.add(label)
+        return label
 
     async def _on_helper_tool_start(
         self, label: str, tool_name: str, tool_args: dict
@@ -666,7 +682,7 @@ class Agent(ABC):
     async def _loop(self, messages: list, tool_specs: list) -> str:
         self._untrusted_output_seen = False  # a new turn starts clean
         self._stopped = False
-        self._helper_seq = 0
+        self._helper_labels = set()
         self._allowed_tools = {spec["function"]["name"] for spec in tool_specs}
         token = CURRENT_AGENT.set(self)
         try:

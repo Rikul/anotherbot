@@ -18,9 +18,9 @@ class HelperAgent(Agent):
     refuses any tool outside its toolsets that the model names.
 
     With a ``parent`` (the agent whose tool call started it), the helper
-    reports its tool calls and notes through the parent's hooks, named
-    ``label``, so the user sees what it is doing, and it stops when the
-    parent's turn is stopped.
+    reports its tool calls and notes through the parent's hooks under
+    ``label`` (``name`` if given, made unique within the turn), so the user
+    sees what it is doing, and it stops when the parent's turn is stopped.
     """
 
     trace_label = "helper"
@@ -31,10 +31,11 @@ class HelperAgent(Agent):
         max_iterations: int = 50,
         toolsets: tuple[str, ...] = ("helper",),
         parent: Agent | None = None,
+        name: str | None = None,
     ) -> None:
         super().__init__(max_iterations)
         self.parent = parent
-        self.label = parent.next_helper_label() if parent else "helper"
+        self.label = parent.next_helper_label(name) if parent else (name or "helper")
         # Lazy: tool_calls -> scheduled_tasks -> helper_agent (circular import).
         from .tool_calls import resolve_toolset  # pylint: disable=import-outside-toplevel
 

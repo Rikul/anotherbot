@@ -323,3 +323,46 @@ async def test_cli_failed_turn_stores_the_error_as_reply(tmp_path):
         with pytest.raises(ValueError):
             await agent.agent_loop("hi")
     assert _history(store, agent) == [("user", "hi"), ("assistant", "[Error: bad]")]
+
+
+def test_named_helpers_get_unique_clean_labels():
+    with patch("app.core.agent.Client"):
+        parent = _Parent()
+    labels = [
+        parent.next_helper_label("docs  research"),
+        parent.next_helper_label("docs research"),
+        parent.next_helper_label("bad\x1b[31m\nname"),
+        parent.next_helper_label("x" * 100),
+        parent.next_helper_label("   "),
+        parent.next_helper_label(),
+    ]
+    assert labels == [
+        "docs research",
+        "docs research 2",
+        "bad [31m name",
+        "x" * 40,
+        "helper 1",
+        "helper 2",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_helper_agent_tool_name_is_shown(web_agent):
+    agent, _web, mq, _store, client = web_agent
+    client.chat.completions.create = AsyncMock(
+        side_effect=[
+            _tool_turn("helper_agent", {"prompt": "p", "name": "price check"}),
+            _tool_turn("read_file", {"path": "a.txt"}),
+            _reply("found"),
+            _reply("done"),
+        ]
+    )
+
+    async def run_tool(tool_name, tool_args):
+        if tool_name == "helper_agent":
+            return await _real_run_tool(tool_name=tool_name, tool_args=tool_args)
+        return "text"
+
+    with patch("app.core.tool_calls.run_tool", side_effect=run_tool):
+        await agent.agent_loop("go")
+    assert "> price check › read_file [a.txt]..." in [m.content for m in _outgoing(mq)]
