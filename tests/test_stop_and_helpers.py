@@ -455,17 +455,22 @@ async def test_stop_counts_even_if_the_loop_swallows_the_cancel(web_agent):
 
 @pytest.mark.asyncio
 async def test_stop_ends_in_bounded_time_if_the_loop_ignores_the_cancel(web_agent):
+    """The stop ends in bounded time; the leftover loop keeps seeing the stop
+    after the channel flag is cleared, and the next turn waits for it."""
     from app.core.agent import TurnStopped
 
     agent, web, _mq, _store, _client = web_agent
-    release = asyncio.Event()
+    stubborn = True
+    saw_stop = []
 
     async def ignores_cancel():
-        while not release.is_set():
+        while True:
             try:
                 await asyncio.sleep(100)
             except asyncio.CancelledError:
-                continue  # keeps working
+                saw_stop.append(agent._should_stop())
+                if not stubborn:
+                    raise
 
     with patch("app.core.background_agent.CANCEL_WAIT_SECS", 0.1):
         task = asyncio.create_task(agent._run_stoppable(ignores_cancel()))
@@ -473,4 +478,17 @@ async def test_stop_ends_in_bounded_time_if_the_loop_ignores_the_cancel(web_agen
         web.stopped = True
         with pytest.raises(TurnStopped):
             await asyncio.wait_for(task, timeout=2)
-    release.set()
+        web.clear_stopped()  # what _run_turn does
+        assert agent._should_stop() is True  # still stopped for the leftover
+
+        # a new turn is refused (nothing stored) while the leftover runs
+        with pytest.raises(RuntimeError, match="still finishing"):
+            await agent.agent_loop("next")
+        assert _history(_store, agent) == []
+
+        stubborn = False
+        await agent._wait_for_leftover()  # cancels it again; now it ends
+    await asyncio.sleep(0)
+    assert agent._leftover is None
+    assert agent._should_stop() is False
+    assert saw_stop and all(saw_stop)

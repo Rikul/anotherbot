@@ -78,6 +78,9 @@ class BackgroundAgent(ChatAgent):
 
         self._reply_metadata: dict = {}
         self._empty_retries: int = 0
+        # A stopped turn's loop that ignored the cancel and still runs. Until
+        # it ends, _should_stop() stays true for it and no new turn starts.
+        self._leftover: asyncio.Future | None = None
 
         self.registry = build_command_registry(
             self,
@@ -164,7 +167,38 @@ class BackgroundAgent(ChatAgent):
         await asyncio.sleep(wait)
 
     def _should_stop(self) -> bool:
-        return self.channel.has_stopped
+        # A leftover loop keeps seeing the stop after the channel flag is
+        # cleared (no other turn runs meanwhile; see _wait_for_leftover).
+        return self.channel.has_stopped or self._leftover is not None
+
+    def _keep_leftover(self, task: asyncio.Future) -> None:
+        """Track a stopped turn's loop that is still running after the cancel."""
+        self._leftover = task
+
+        def done(t: asyncio.Future) -> None:
+            if self._leftover is t:
+                self._leftover = None
+            if not t.cancelled():
+                t.exception()  # retrieved, so asyncio doesn't log it
+
+        task.add_done_callback(done)
+
+    async def _wait_for_leftover(self) -> None:
+        """Before a new turn: cancel a stopped turn's leftover loop again and
+        wait for it, so two loops never share this agent.
+
+        Raises:
+            RuntimeError: it is still running after ``CANCEL_WAIT_SECS``.
+        """
+        task = self._leftover
+        if task is None:
+            return
+        task.cancel()
+        await asyncio.wait({task}, timeout=CANCEL_WAIT_SECS)
+        if not task.done():
+            raise RuntimeError(
+                "The stopped turn is still finishing; send that again in a moment."
+            )
 
     async def process_incoming(self) -> None:
         """Consume the incoming queue forever: run commands and agent turns.
@@ -267,6 +301,7 @@ class BackgroundAgent(ChatAgent):
                     log.warning(
                         "Stopped turn still running after %ss", CANCEL_WAIT_SECS
                     )
+                    self._keep_leftover(task)
                 elif not task.cancelled():
                     task.exception()  # retrieved, so asyncio doesn't log it
                 # Even if the loop swallowed the cancel and returned.
@@ -305,6 +340,8 @@ class BackgroundAgent(ChatAgent):
             self.channel.clear_stopped()
 
     async def agent_loop(self, message: str, metadata: dict = None) -> str:
+        # Before anything is stored, so a refused message leaves no trace.
+        await self._wait_for_leftover()
         self._trim_messages()
         self._empty_retries = 0
         self._reply_metadata = metadata or {}
