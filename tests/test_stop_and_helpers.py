@@ -432,3 +432,22 @@ def test_tui_shows_the_helper_label_on_its_results():
     tui.tool_result("bash", "ok")
     assert printed[0].startswith("  ⎿ [docs research] ")
     assert printed[1].startswith("  ⎿ ") and "[" not in printed[1]
+
+
+@pytest.mark.asyncio
+async def test_stop_counts_even_if_the_loop_swallows_the_cancel(web_agent):
+    agent, web, _mq, _store, _client = web_agent
+
+    async def stubborn():
+        try:
+            await asyncio.sleep(100)
+        except asyncio.CancelledError:
+            return "finished anyway"
+
+    from app.core.agent import TurnStopped
+
+    task = asyncio.create_task(agent._run_stoppable(stubborn()))
+    await asyncio.sleep(0.05)
+    web.stopped = True
+    with pytest.raises(TurnStopped):
+        await asyncio.wait_for(task, timeout=2)

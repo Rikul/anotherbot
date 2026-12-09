@@ -265,7 +265,7 @@ class BackgroundAgent(ChatAgent):
                     current = asyncio.current_task()
                     if current is not None and current.cancelling():
                         raise  # this task is being cancelled too
-                    raise TurnStopped() from None
+                raise TurnStopped()  # even if the loop swallowed the cancel
         except asyncio.CancelledError:
             # e.g. a restart: don't leave the turn running, and let its
             # cleanup (killing a bash command, …) finish before the turn is
