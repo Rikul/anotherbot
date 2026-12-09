@@ -90,30 +90,42 @@ proceed), `cancelled`, `interrupted` (process restarted mid-run).
 
 ### 2. Node agent — `app/core/graph_node_agent.py` (new)
 
-`NodeAgent(HelperAgent)` overrides the existing hooks; no change to the loop
-logic in `Agent._run_loop` is needed for v1:
+`NodeAgent(HelperAgent)` builds on the parent link that `HelperAgent` already
+has. The runner passes the starting agent (`CURRENT_AGENT`) as `parent` and the
+node's `role` as `name`, so `next_helper_label()` gives unique labels. The
+user then sees node activity as `<role> › tool` in every channel for free,
+through the parent's `_on_helper_tool_start`, `_on_helper_thinking` and
+`_on_helper_tool_result`. `NodeAgent` wraps those report hooks: it also
+publishes graph events, so it doesn't replace them.
 
 | Hook | NodeAgent behaviour |
 |---|---|
-| `_on_thinking` | publish `node_thinking` (truncated) |
-| `_on_tool_start` | publish `node_tool` (tool name + short arg summary), set `last_activity` |
+| `_on_thinking` / `_on_tool_start` / `handle_tool_call` | `super()` (reports to the parent), then publish `node_thinking` / `node_tool` / `node_tool_result` and set `last_activity` |
 | `_on_response` | publish `node_output_preview` |
-| `_should_stop` | `True` when the node's cancel or pause flag is set |
+| `_should_stop` | `super()` (follows the parent's stop) **or** the node's own pause/cancel flag |
 | `_on_no_choices` | bounded backoff (like `BackgroundAgent`), then raise |
 
+A detached run (`wait=false`, or a run started from `/graph run` or the web UI)
+has no parent turn to follow. It runs with `parent=None`, so `/stop` doesn't
+end it; `/graph cancel` does.
+
 - Set `saves_trajectories = True` so `_note_llm_call` collects `_llm_calls`
-  (iterations, latency, usage) — but override `_save_trajectory` to store the
-  turn into `graph_node_runs.trajectory` instead of the `trajectories` table.
+  (iterations, latency, usage), but override `_save_trajectory` so the turn is
+  stored in `graph_node_runs.trajectory` instead of the `trajectories` table.
 - Small additions to `Agent` (kept generic, useful elsewhere):
   - `_on_iteration(iteration, usage)` hook called after each LLM call (no-op
     default) → per-iteration progress and token counters.
-  - Make `_should_stop` also checked **before** each LLM call, not only after
-    tool calls, so pause/cancel takes effect within one step.
-- **Pause** = cooperative: `_should_stop` ends the loop at a step boundary and
-  the `NodeAgent` keeps `self.messages`; **resume** calls `_loop` again on the
-  same messages with a short "continue" user message. **Hard cancel** =
-  `task.cancel()` (threaded tools are already handled by `_unfinished` in
-  `tool_calls.py`).
+  - Check `_should_stop` **before** each LLM call too, not only after tool
+    calls. A node pause then takes effect within one step. `/stop` doesn't need
+    this, since `_run_stoppable` already cancels the parent's turn task.
+- **Pause** is cooperative: `_should_stop` ends the loop at a step boundary,
+  and the `NodeAgent` keeps `self.messages`. **Resume** calls `_loop` again on
+  the same messages with a short "continue" user message.
+- **Hard cancel** reuses the `_run_stoppable` pattern from
+  `BackgroundAgent`: the node runs as a task, which is cancelled and waited for
+  up to `CANCEL_WAIT_SECS`. A stopped node returns `STOPPED_REPLY` as its
+  output, so downstream nodes are blocked, not fed a partial answer. Threaded
+  tools are already handled by `_unfinished` in `tool_calls.py`.
 - **Inject guidance** (phase 4): a queued user note appended to `messages`
   between iterations (via `_on_iteration`), e.g. "focus on Python 3.13 only".
 
@@ -183,9 +195,11 @@ graph_node_runs (run_id, node_id, status, attempt, prompt, output, error,
 **Tools** (`app/tools/agent_graph.py`, toolset `delegate`; added to
 `HELPER_FORBIDDEN_TOOLS`):
 
-- `run_agent_graph(spec | name, inputs, wait=true)` — validates, starts, and by
-  default awaits the result (like `helper_agent`), while progress streams to the
-  channel. `wait=false` returns the run id at once.
+- `run_agent_graph(spec | name, inputs, wait=true)` validates and starts a
+  run. By default it awaits the result, like `helper_agent`. Nodes are
+  helpers of the calling agent, so their activity shows in the channel as
+  `<role> › tool`, and `/stop` cancels the whole run along with the turn.
+  `wait=false` returns the run id at once and detaches the run (see section 2).
 - `agent_graph_status(run_id)` — compact per-node table, for the model to poll
   when `wait=false`. (Control stays with the user in v1; the model can only
   start and read.)
@@ -203,10 +217,11 @@ handler and in the TUI's `run_command`, all calling `GraphManager`.
 
 **Channel progress:**
 
-- `BackgroundAgent`: subscribe while its turn has a graph running; send
-  throttled status lines through the mq (one message per node state change, not
-  per tool call, for Telegram/Discord; edit-in-place where the platform allows
-  it, e.g. Telegram `edit_message_text` — phase 3).
+- `BackgroundAgent`: per-tool activity already arrives through the helper
+  report hooks (`<role> › tool`). Add node state lines (started, awaiting
+  approval, done, failed) through the mq. For Telegram/Discord, send these
+  instead of every tool line, throttled. Where the platform allows it, edit in
+  place, e.g. Telegram `edit_message_text` (phase 3).
 - TUI: busy line shows `graph 2/5 · write: awaiting approval`; a pinned panel
   (toggle with a key, e.g. Ctrl+G) rendering a rich `Tree`/`Table` of nodes;
   approval requests reuse the permission-bar mechanism (`y` approve / `n` skip /
@@ -269,7 +284,9 @@ to `CONFIG_ENV_VARS` in `tests/conftest.py` and to `app/.env.example`.
   descendants; retry resets descendants; skip unblocks; approval gate waits;
   pause stops at step boundary and resume continues same messages; cancel of a
   node with a hung threaded tool; iteration budget; timeouts; restart pending
-  stops new nodes.
+  stops new nodes. With a parent: node activity reaches the parent's
+  `_on_helper_*` hooks under unique role labels, and the parent's stop cancels
+  every running node. Detached: the parent's stop leaves the run alone.
 - `tests/test_graph_store.py`: transitions persisted; startup marks
   `interrupted`; resume reuses succeeded outputs.
 - `tests/test_agent.py`: `_on_iteration` called; `_should_stop` before call.
