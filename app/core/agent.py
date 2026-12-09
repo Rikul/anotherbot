@@ -475,8 +475,10 @@ class Agent(ABC):
         used before this turn gets " 2", " 3", …. Without one: "helper 1",
         "helper 2", ….
         """
-        # control characters (newlines, escapes) become spaces
-        base = "".join(c if c.isprintable() else " " for c in (name or ""))
+        # str(): the model may send a number. Control characters (newlines,
+        # escapes) become spaces.
+        text = "" if name is None else str(name)
+        base = "".join(c if c.isprintable() else " " for c in text)
         base = " ".join(base.split())
         base = base[:MAX_HELPER_NAME_CHARS].strip()
         n = 1

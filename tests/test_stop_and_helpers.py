@@ -335,6 +335,7 @@ def test_named_helpers_get_unique_clean_labels():
         parent.next_helper_label("x" * 100),
         parent.next_helper_label("   "),
         parent.next_helper_label(),
+        parent.next_helper_label(5),  # a model may send a number
     ]
     assert labels == [
         "docs research",
@@ -343,6 +344,7 @@ def test_named_helpers_get_unique_clean_labels():
         "x" * 40,
         "helper 1",
         "helper 2",
+        "5",
     ]
 
 
