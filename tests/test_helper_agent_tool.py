@@ -22,6 +22,8 @@ async def test_helper_agent_tool_call():
             prompt="do something", system_prompt="be helpful"
         )
 
-        MockHelperAgent.assert_called_once_with(system_prompt="be helpful")
+        MockHelperAgent.assert_called_once_with(
+            system_prompt="be helpful", toolsets=("helper",), parent=None, name=None
+        )
         mock_helper.run.assert_called_once_with("do something")
         assert result == "delegated result"

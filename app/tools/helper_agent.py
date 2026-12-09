@@ -2,6 +2,7 @@
 
 from ..core.tool import Tool
 from ..core.toolsets import TOOLSETS
+from ..core.turn_context import current_agent
 from ..infra.app_logging import log
 
 # Toolsets the model may give a helper: those whose members are all built-in
@@ -46,6 +47,14 @@ class HelperAgentTool(Tool):
                                 "constraints for the helper agent."
                             ),
                         },
+                        "name": {
+                            "type": "string",
+                            "description": (
+                                "Optional short name for the helper (2-4 words, "
+                                "e.g. 'docs research'), shown to the user next to "
+                                "its activity. Useful when running several helpers."
+                            ),
+                        },
                         "toolset": {
                             "type": "string",
                             "enum": list(HELPER_TOOLSET_CHOICES),
@@ -63,19 +72,25 @@ class HelperAgentTool(Tool):
         }
 
     @staticmethod
-    async def call(prompt: str, system_prompt: str = None, toolset: str = None) -> str:
+    async def call(
+        prompt: str, system_prompt: str = None, toolset: str = None, name: str = None
+    ) -> str:
         """Run ``prompt`` in a new ``HelperAgent`` and return its final answer."""
         log.info("helper_agent tool called with prompt: %s", prompt)
         # Lazy: core.helper_agent -> core.agent -> tool_calls -> this module.
         from ..core.helper_agent import HelperAgent  # pylint: disable=import-outside-toplevel
 
-        if toolset is None:
-            agent = HelperAgent(system_prompt=system_prompt)
-        elif toolset in HELPER_TOOLSET_CHOICES:
-            agent = HelperAgent(system_prompt=system_prompt, toolsets=(toolset,))
-        else:
+        if toolset is not None and toolset not in HELPER_TOOLSET_CHOICES:
             return (
                 f"Error: unknown toolset {toolset!r}; "
                 f"choose one of {', '.join(HELPER_TOOLSET_CHOICES)}."
             )
+        # The agent whose turn made this call: the helper reports its
+        # activity there and stops when that turn is stopped.
+        agent = HelperAgent(
+            system_prompt=system_prompt,
+            toolsets=(toolset or "helper",),
+            parent=current_agent(),
+            name=name,
+        )
         return await agent.run(prompt)

@@ -119,7 +119,9 @@ async def test_helper_agent_tool_passes_toolset():
     helper.run = AsyncMock(return_value="ok")
     with patch("app.core.helper_agent.HelperAgent", return_value=helper) as cls:
         assert await HelperAgentTool.call(prompt="p", toolset="read_only") == "ok"
-    cls.assert_called_once_with(system_prompt=None, toolsets=("read_only",))
+    cls.assert_called_once_with(
+        system_prompt=None, toolsets=("read_only",), parent=None, name=None
+    )
 
 
 @pytest.mark.asyncio
@@ -530,7 +532,10 @@ def test_web_autocomplete_has_no_ask():
     web = WebChannel(mq=MessageQueue(), host="127.0.0.1", port=8765)
     web.start()
     web.commands = _real_bot_agent(ChannelType.WEB).registry
-    names = [c["name"] for c in TestClient(web._asgi_app).get("/api/commands").json()["commands"]]
+    names = [
+        c["name"]
+        for c in TestClient(web._asgi_app).get("/api/commands").json()["commands"]
+    ]
 
     assert "ask" not in names
     assert {"yolo", "readonly", "whoami"} <= set(names)

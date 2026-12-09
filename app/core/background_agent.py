@@ -9,7 +9,13 @@ from ..infra.app_logging import log
 from ..channels.channel import Channel
 from ..channels.message import IncomingMessage, OutgoingMessage
 from ..channels.message_queue import MessageQueue
-from .agent import Agent, MAX_CONTEXT_MESSAGES, get_default_sys_prompt
+from .agent import (
+    ChatAgent,
+    MAX_CONTEXT_MESSAGES,
+    STOPPED_REPLY,
+    TurnStopped,
+    get_default_sys_prompt,
+)
 from ..infra.message_history import MessageHistory
 from ..infra.conversations import ConversationStore
 from . import runtime
@@ -18,9 +24,17 @@ from ..tools.todo import init_task_todos
 from ..infra import restart, skills
 
 _MAX_EMPTY_RETRIES = 5
+# How often a running turn checks the channel's stop flag. /stop cancels the
+# turn (a model call, a tool, a helper agent) instead of waiting for the step.
+STOP_POLL_SECS = 0.2
+# How long a cancelled turn (by /stop, or from outside) waits for its work to
+# unwind before it ends anyway.
+CANCEL_WAIT_SECS = 5
+# Stored when a turn is cancelled from outside (restart, shutdown).
+INTERRUPTED_REPLY = "[Interrupted]"
 
 
-class BackgroundAgent(Agent):
+class BackgroundAgent(ChatAgent):
     """Serves one channel: runs slash commands and agent turns for its messages.
 
     Keeps its own active conversation (persisted via ``ConversationStore``) and
@@ -64,6 +78,9 @@ class BackgroundAgent(Agent):
 
         self._reply_metadata: dict = {}
         self._empty_retries: int = 0
+        # A stopped turn's loop that ignored the cancel and still runs. Until
+        # it ends, _should_stop() stays true for it and no new turn starts.
+        self._leftover: asyncio.Future | None = None
 
         self.registry = build_command_registry(
             self,
@@ -150,7 +167,38 @@ class BackgroundAgent(Agent):
         await asyncio.sleep(wait)
 
     def _should_stop(self) -> bool:
-        return self.channel.has_stopped
+        # A leftover loop keeps seeing the stop after the channel flag is
+        # cleared (no other turn runs meanwhile; see _wait_for_leftover).
+        return self.channel.has_stopped or self._leftover is not None
+
+    def _keep_leftover(self, task: asyncio.Future) -> None:
+        """Track a stopped turn's loop that is still running after the cancel."""
+        self._leftover = task
+
+        def done(t: asyncio.Future) -> None:
+            if self._leftover is t:
+                self._leftover = None
+            if not t.cancelled():
+                t.exception()  # retrieved, so asyncio doesn't log it
+
+        task.add_done_callback(done)
+
+    async def _wait_for_leftover(self) -> None:
+        """Before a new turn: cancel a stopped turn's leftover loop again and
+        wait for it, so two loops never share this agent.
+
+        Raises:
+            RuntimeError: it is still running after ``CANCEL_WAIT_SECS``.
+        """
+        task = self._leftover
+        if task is None:
+            return
+        task.cancel()
+        await asyncio.wait({task}, timeout=CANCEL_WAIT_SECS)
+        if not task.done():
+            raise RuntimeError(
+                "The stopped turn is still finishing; send that again in a moment."
+            )
 
     async def process_incoming(self) -> None:
         """Consume the incoming queue forever: run commands and agent turns.
@@ -229,7 +277,71 @@ class BackgroundAgent(Agent):
             msg.metadata = {**msg.metadata, "is_command": False}
         return None, skill_prompt
 
+    async def _run_stoppable(self, coro):
+        """Run ``coro`` (the turn's loop) and cancel it once /stop sets the flag.
+
+        Cancelling ends whatever the turn is waiting on: a model call, a tool
+        or a helper agent (a tool running in a thread finishes on its own;
+        see ``tool_calls._run_in_thread``).
+
+        Raises:
+            TurnStopped: the turn was cancelled because of /stop.
+        """
+        task = asyncio.ensure_future(coro)
+        try:
+            while not task.done():
+                await asyncio.wait({task}, timeout=STOP_POLL_SECS)
+                if task.done() or not self._should_stop():
+                    continue
+                task.cancel()
+                # Bounded: a step that ignores the cancel can't hold up /stop
+                # (or the next turn) for good; it is left to finish alone.
+                await asyncio.wait({task}, timeout=CANCEL_WAIT_SECS)
+                if not task.done():
+                    log.warning(
+                        "Stopped turn still running after %ss", CANCEL_WAIT_SECS
+                    )
+                    self._keep_leftover(task)
+                elif not task.cancelled():
+                    task.exception()  # retrieved, so asyncio doesn't log it
+                # Even if the loop swallowed the cancel and returned.
+                raise TurnStopped()
+        except asyncio.CancelledError:
+            # e.g. a restart: don't leave the turn running, and let its
+            # cleanup (killing a bash command, …) finish before the turn is
+            # recorded as interrupted. Bounded, so shutdown can't hang on it.
+            task.cancel()
+            await asyncio.wait({task}, timeout=CANCEL_WAIT_SECS)
+            raise
+        return task.result()
+
+    async def _run_turn(self, user_content: str, turn: dict) -> str:
+        """Run the turn's loop until it answers, is stopped, fails or is cancelled.
+
+        Returns the reply to store: the answer, or ``STOPPED_REPLY`` after
+        /stop (not sent: each channel already says it stopped). A failed or
+        cancelled turn stores its own reply and re-raises.
+        """
+        try:
+            final_content = await self._run_stoppable(
+                self._loop(turn["session_messages"], self.tool_specs())
+            )
+            return STOPPED_REPLY if self._stopped else final_content
+        except TurnStopped:
+            return STOPPED_REPLY
+        except asyncio.CancelledError:  # restart or shutdown
+            self._store_unfinished_turn(user_content, INTERRUPTED_REPLY, **turn)
+            raise
+        except Exception as e:
+            # process_incoming reports the error; the history keeps it as the reply.
+            self._store_unfinished_turn(user_content, f"[Error: {e}]", **turn)
+            raise
+        finally:
+            self.channel.clear_stopped()
+
     async def agent_loop(self, message: str, metadata: dict = None) -> str:
+        # Before anything is stored, so a refused message leaves no trace.
+        await self._wait_for_leftover()
         self._trim_messages()
         self._empty_retries = 0
         self._reply_metadata = metadata or {}
@@ -252,35 +364,21 @@ class BackgroundAgent(Agent):
             [{"role": "system", "content": system_context}] if system_context else []
         )
         session_messages = system + self.messages[:] + [user_msg]
-        turn_start = len(session_messages) - 1
-        started_at = datetime.now()
+        turn = {
+            "session_messages": session_messages,
+            "turn_start": len(session_messages) - 1,
+            "started_at": datetime.now(),
+        }
         self.tracer.start_turn(session_messages, self.conversation_id)
         if self.tracer.enabled() and self.tracer.path:
             runtime.set("last_trace", self.tracer.path.name)
 
-        final_content = await self._loop(session_messages, self.tool_specs())
-
-        self.channel.clear_stopped()
-
-        self.messages.append({"role": "user", "content": placeholder_content})
-        self.messages.append({"role": "assistant", "content": final_content})
-        message_id = self.history.add_message(
-            "assistant", final_content, self.conversation_id
-        )
-        saved = self._save_trajectory(
-            store=self.store,
-            message_id=message_id,
-            conversation_id=self.conversation_id,
-            channel=self.channel_str,
-            session_messages=session_messages,
-            turn_start=turn_start,
-            started_at=started_at,
-        )
+        final_content = await self._run_turn(placeholder_content, turn)
+        message_id, saved = self._store_turn(placeholder_content, final_content, **turn)
         if saved:
             await self.channel.on_trajectory_saved(
                 message_id, self.conversation_id, self._reply_metadata
             )
-        self.store.touch(self.conversation_id)
 
         if self.store.count_user_messages(self.conversation_id) == 1:
             conv = self.store.get(self.conversation_id)

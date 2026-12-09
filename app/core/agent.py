@@ -12,6 +12,7 @@ import time
 from abc import ABC, abstractmethod
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .. import config
 from .client import Client
@@ -20,6 +21,11 @@ from ..infra.memory_store import MAX_CORE_MEMORIES, MemoryStore, format_memory
 from ..infra.skills import skills_prompt_section
 from ..infra.tracer import Tracer, redact
 from . import runtime
+from .turn_context import CURRENT_AGENT
+
+if TYPE_CHECKING:
+    from ..infra.conversations import ConversationStore
+    from ..infra.message_history import MessageHistory
 from .toolsets import AGENT_MODES, AUTO_APPROVE_MODES, DEFAULT_MODE, mode_name
 
 MAX_CONTEXT_MESSAGES = 1000
@@ -29,6 +35,23 @@ MAX_CONTEXT_MESSAGES = 1000
 # billed but 0 returned), so the call is repeated up to this many times per
 # turn before the empty reply is accepted.
 MAX_EMPTY_REPLY_RETRIES = 2
+
+# The reply stored for a turn the user stopped (/stop), so the history never
+# holds a user message without an answer.
+STOPPED_REPLY = "[Stopped by user]"
+# Said (and stored) when a turn ends with no text: the model's reply stayed
+# empty after the retries, or the turn ran out of iterations mid-task.
+EMPTY_REPLY = "[The model returned an empty reply]"
+# Longest helper agent name shown (``Agent.next_helper_label``).
+MAX_HELPER_NAME_CHARS = 40
+MAX_ITERATIONS_REPLY = (
+    "[Stopped after {n} steps without a final reply (max iterations)]"
+)
+
+
+class TurnStopped(Exception):
+    """The user stopped the running turn (/stop)."""
+
 
 # Tools whose output is the bot's own data, not outside content. Any other
 # tool (web, search, files, shell, MCP, helper agent, and search_memory or the
@@ -281,6 +304,10 @@ class Agent(ABC):
         # Names of the tools the model was given this turn; a call to any
         # other tool is refused. None (no turn yet) allows any tool.
         self._allowed_tools: set[str] | None = None
+        # Set when the turn ended early because _should_stop() said so.
+        self._stopped = False
+        # Names of the helper agents started this turn, kept unique.
+        self._helper_labels: set[str] = set()
 
     def tool_specs(self) -> list[dict]:
         """Specs of the tools in this agent's toolsets (MCP ones as connected now)."""
@@ -438,6 +465,50 @@ class Agent(ABC):
     def _should_stop(self) -> bool:
         """Return True to break out of the loop early."""
         return False
+
+    # --- helper agents started by this agent's tool calls ---
+
+    def next_helper_label(self, name: str | None = None) -> str:
+        """A unique name for a new helper agent of this turn.
+
+        ``name`` (chosen by the model) is cleaned to one short line; a name
+        used before this turn gets " 2", " 3", …. Without one: "helper 1",
+        "helper 2", ….
+        """
+        # str(): the model may send a number. Control characters (newlines,
+        # escapes) become spaces.
+        text = "" if name is None else str(name)
+        base = "".join(c if c.isprintable() else " " for c in text)
+        base = " ".join(base.split())
+        base = base[:MAX_HELPER_NAME_CHARS].strip()
+        n = 1
+        label = base or "helper 1"
+        while label in self._helper_labels:
+            n += 1
+            suffix = f" {n}"
+            # Room for the suffix, so the label stays within the limit.
+            stem = base[: MAX_HELPER_NAME_CHARS - len(suffix)].rstrip()
+            label = f"{stem}{suffix}" if base else f"helper {n}"
+        self._helper_labels.add(label)
+        return label
+
+    async def _on_helper_tool_start(
+        self, label: str, tool_name: str, tool_args: dict
+    ) -> None:
+        """A helper agent of this turn is about to run a tool.
+
+        Shown like this agent's own tool calls, named after the helper.
+        """
+        await self._on_tool_start(f"{label} › {tool_name}", tool_args)
+
+    async def _on_helper_thinking(self, label: str, content: str) -> None:
+        """A helper agent of this turn wrote text alongside its tool calls."""
+        await self._on_thinking(f"[{label}] {content}")
+
+    async def _on_helper_tool_result(
+        self, label: str, tool_name: str, result: str
+    ) -> None:
+        """A helper agent's tool call returned (the TUI shows a preview)."""
 
     async def _auto_name(
         self, store, conv_id: int, messages: list[dict], name_runtime_key: str
@@ -615,13 +686,18 @@ class Agent(ABC):
 
     async def _loop(self, messages: list, tool_specs: list) -> str:
         self._untrusted_output_seen = False  # a new turn starts clean
+        self._stopped = False
+        self._helper_labels = set()
         self._allowed_tools = {spec["function"]["name"] for spec in tool_specs}
+        token = CURRENT_AGENT.set(self)
         try:
             return await self._run_loop(messages, tool_specs)
         except BaseException as e:
             if self.tracer.enabled():
                 self.tracer.record("error", error=repr(e))
             raise
+        finally:
+            CURRENT_AGENT.reset(token)
 
     async def _run_loop(self, messages: list, tool_specs: list) -> str:
         iteration = 0
@@ -689,17 +765,38 @@ class Agent(ABC):
                 break
 
             if self._should_stop():
+                self._stopped = True
                 if tracing:
                     self.tracer.record("stopped", iteration=iteration)
                 break
 
+        final = await self._final_reply(assistant_message, iteration)
+        if self.tracer.enabled():
+            self.tracer.record("turn_end", iterations=iteration, final=final)
+        return final
+
+    async def _final_reply(self, assistant_message, iteration: int) -> str:
+        """The turn's answer: the last reply's text, or a note saying why there is none.
+
+        A note (empty reply, out of iterations) is also sent through
+        ``_on_response``, so the user isn't left with nothing.
+        """
         final = (
             assistant_message.content.strip()
             if assistant_message and assistant_message.content
             else ""
         )
-        if self.tracer.enabled():
-            self.tracer.record("turn_end", iterations=iteration, final=final)
+        # A turn that ran out of iterations ends on tool calls (or on nothing).
+        ended_on_reply = bool(assistant_message and not assistant_message.tool_calls)
+        if self._stopped or (final and ended_on_reply):
+            return final
+        if ended_on_reply:
+            final = EMPTY_REPLY
+        else:
+            log.warning("Turn ended after %s iterations without a reply", iteration)
+            note = MAX_ITERATIONS_REPLY.format(n=iteration)
+            final = f"{final}\n\n{note}" if final else note
+        await self._on_response(final)
         return final
 
     def _record_llm_response(
@@ -831,3 +928,56 @@ class Agent(ABC):
     @abstractmethod
     async def agent_loop(self, message: str, metadata: dict = None) -> str:
         """Handle one user message end to end and return the final reply."""
+
+
+class ChatAgent(Agent):  # pylint: disable=abstract-method  # a base class
+    """An agent with a stored conversation: ``CliAgent`` and ``BackgroundAgent``."""
+
+    saves_trajectories = True
+    store: "ConversationStore"
+    history: "MessageHistory"
+    conversation_id: int
+    channel_str: str
+
+    def _store_turn(  # pylint: disable=too-many-arguments
+        self,
+        user_content: str,
+        reply: str,
+        *,
+        session_messages: list[dict],
+        turn_start: int,
+        started_at: datetime,
+    ) -> tuple[int, bool]:
+        """Record a turn's reply in the context and the conversation's history.
+
+        Adds the user message and
+        ``reply`` to ``self.messages``, stores ``reply`` (the user message is
+        stored when the turn starts), the turn's trajectory, and touches the
+        conversation. Used for stopped and failed turns too, so the history
+        never holds a user message without an answer.
+
+        Returns:
+            The reply's message ID, and whether the trajectory was stored.
+        """
+        self.messages.append({"role": "user", "content": user_content})
+        self.messages.append({"role": "assistant", "content": reply})
+        message_id = self.history.add_message("assistant", reply, self.conversation_id)
+        saved = self._save_trajectory(
+            store=self.store,
+            message_id=message_id,
+            conversation_id=self.conversation_id,
+            channel=self.channel_str,
+            session_messages=session_messages,
+            turn_start=turn_start,
+            started_at=started_at,
+        )
+        self.store.touch(self.conversation_id)
+        return message_id, saved
+
+    def _store_unfinished_turn(self, user_content: str, reply: str, **turn) -> None:
+        """``_store_turn`` for a turn that was cancelled or failed; never raises,
+        so the original error is the one that propagates."""
+        try:
+            self._store_turn(user_content, reply, **turn)
+        except Exception as e:  # pylint: disable=broad-exception-caught  # keep the original error
+            log.error("Storing the end of an unfinished turn failed: %s", e)
