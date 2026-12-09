@@ -20,6 +20,15 @@ weakening its safety rules (no recursion, no forbidden tools in helpers).
 - A visual graph *editor*. The web UI shows and controls graphs; they are
   defined as JSON (by the model through a tool, or by the user via a file/command).
 
+## Decisions
+
+| Question | Decision |
+|---|---|
+| Who starts graphs | **Model and user.** The model uses `run_agent_graph`, limited to `HELPER_TOOLSET_CHOICES` toolsets. The user uses `/graph run` or the web UI and may also name `shell`, `files` or `mcp:<server>` toolsets. |
+| Cost limit | **Iterations only.** `max_total_iterations` + timeouts + `max_concurrent`. No token budget; usage is still recorded and shown. |
+| Deleting a conversation with a running graph | **Refused** while any of its graph runs is `running`, `paused` or awaiting approval (like deleting another channel's active conversation). Finished runs stay and their `conversation_id` is set to NULL. |
+| First UI for monitoring/control | **Web UI.** In phase 3, the TUI and Telegram/Discord get text status lines and `/graph` commands only. The TUI panel and approval bar come later. |
+
 ## Concepts
 
 | Term | Meaning |
@@ -139,7 +148,8 @@ end it; `/graph cancel` does.
   any control command.
 - Enforces limits: per-node `timeout_s` (`asyncio.wait_for`), run timeout,
   `max_total_iterations` across nodes (the runner checks the sum in
-  `_on_iteration` and stops nodes when exceeded).
+  `_on_iteration` and stops nodes when exceeded). There is no token budget, by
+  decision; token usage is recorded per node and shown in the UI only.
 - Each node run is wrapped in `restart.turn()` so `/restart` waits for it; while
   `restart.pending()`, the scheduler starts no new nodes.
 - Final result = output of the sink node(s) (nodes with no dependents),
@@ -187,6 +197,10 @@ graph_node_runs (run_id, node_id, status, attempt, prompt, output, error,
   rebuild the UI.
 - On startup, runs still `running`/`paused` become `interrupted`; `/graph resume
   <run>` restarts unfinished nodes, reusing outputs of succeeded ones.
+- Conversation deletion: `delete_conversation_cmd` refuses while the
+  conversation has an active run (`GraphManager.active_for(conversation_id)`).
+  `ConversationStore.delete()` sets `graph_runs.conversation_id` to NULL for
+  finished runs, in the same transaction.
 - Saved specs let the user run a named graph again (`/graph run <name> topic=…`)
   and let scheduled tasks run graphs (phase 5).
 
@@ -264,10 +278,14 @@ to `CONFIG_ENV_VARS` in `tests/conftest.py` and to `app/.env.example`.
 2. **Control + persistence.** State machine with pause/resume/cancel/retry/
    skip/approve; `graph_store` tables; `interrupted` on startup + resume;
    `/graph` commands handled outside the queue; restart integration.
-3. **Monitoring in channels.** Event bus; web API + WS events + Graphs panel;
-   TUI busy line, panel and approval bar; throttled Telegram/Discord updates.
+3. **Web monitoring + control.** Event bus; web API, WS events and the Graphs
+   panel with node actions. Other channels get only text status lines
+   (TUI busy line, throttled Telegram/Discord node-state messages) and
+   `/graph` commands.
+3b. **TUI panel.** Node panel (Ctrl+G) and the approval bar in the TUI;
+   Telegram edit-in-place.
 4. **Richer control.** Edit prompt on approve/retry, inject notes into running
-   nodes, per-run budgets in the UI, saved specs (`/graph save`, `/graph run
+   nodes, saved specs (`/graph save`, `/graph run
    <name>`), `wait=false` + `agent_graph_status`.
 5. **Extensions.** Scheduled tasks that run a saved graph; conditional edges
    (`when: "contains:APPROVED"` on a dependency) and bounded review loops
@@ -288,7 +306,11 @@ to `CONFIG_ENV_VARS` in `tests/conftest.py` and to `app/.env.example`.
   `_on_helper_*` hooks under unique role labels, and the parent's stop cancels
   every running node. Detached: the parent's stop leaves the run alone.
 - `tests/test_graph_store.py`: transitions persisted; startup marks
-  `interrupted`; resume reuses succeeded outputs.
+  `interrupted`; resume reuses succeeded outputs; deleting a conversation
+  nulls finished runs' `conversation_id`.
+- `tests/test_conversations.py` / `test_commands.py`: `/delete` (and
+  `ConversationStore.delete()`) refused while the conversation has an active
+  graph run.
 - `tests/test_agent.py`: `_on_iteration` called; `_should_stop` before call.
 - `tests/test_toolsets.py`: graph tools in `HELPER_FORBIDDEN_TOOLS`, not in
   `HELPER_TOOLSET_CHOICES` groups.
@@ -301,18 +323,20 @@ to `CONFIG_ENV_VARS` in `tests/conftest.py` and to `app/.env.example`.
 
 ## Risks / open questions
 
-- **Cost runaway:** parallel nodes multiply tokens. Mitigated by global
-  iteration budget, `max_concurrent`, active-run cap, and permission prompt in
-  `ask` mode showing node count. Should a token budget (from `usage`) also stop
-  runs? (Recommended: yes, phase 4.)
+- **Cost runaway:** parallel nodes multiply tokens. Mitigated by the global
+  iteration budget, `max_concurrent`, the active-run cap, and the permission
+  prompt in `ask` mode, which shows the node count. A token budget was
+  considered and left out (decision above); revisit if per-iteration cost
+  proves too variable.
 - **Prompt injection across nodes:** web/file output flows downstream. Fencing +
   nodes never get memory writes or graph tools; downstream nodes inherit the
   "untrusted output seen" status for the core-memory guard.
 - **Threaded tool lock:** threaded tools run one at a time globally
   (`tool_calls` lock), so parallel nodes doing heavy `read_file`/`grep` work
   serialise there. Acceptable for v1; revisit if profiling shows contention.
-- **Conversation linkage:** graph runs are tied to the originating
-  conversation (`conversation_id`) for display; deleting a conversation should
-  cancel/keep runs? (Recommended: keep runs, null the link, like forks' `parent_id`.)
+- **Conversation linkage:** decided: refuse deletion while a run is active,
+  and null the link on finished runs. A detached run whose conversation the
+  user wants gone must be cancelled first (`/graph cancel <run>`); the refusal
+  message says so.
 - **Docs:** update `CLAUDE.md` (Architecture: Agent Graphs section; tool list;
   commands list) as each phase lands.
