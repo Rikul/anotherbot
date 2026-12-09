@@ -606,15 +606,20 @@ class Tui:  # pylint: disable=too-many-instance-attributes,too-many-public-metho
         self.print(line)
         self._set_activity(f"{clean(name)} {one_line(summary, 40)}".strip())
 
-    def tool_result(self, name: str, result: str) -> None:
-        """A dim one-line preview of what the tool returned."""
+    def tool_result(self, name: str, result: str, label: str | None = None) -> None:
+        """A dim one-line preview of what the tool returned.
+
+        ``label`` names the helper agent that ran the tool, shown first so
+        interleaved results from several helpers can be told apart.
+        """
         if self._interrupting:
             return  # the turn is being cancelled; "denied" would be misleading
         failed = (result or "").startswith(
             (f"Error running tool {name}", "User denied permission")
         )
+        prefix = f"  ⎿ [{clean(label)}] " if label else "  ⎿ "
         self.print(
-            Text("  ⎿ " + summarize_result(result), style="red" if failed else "dim")
+            Text(prefix + summarize_result(result), style="red" if failed else "dim")
         )
         self._set_activity("thinking")
 

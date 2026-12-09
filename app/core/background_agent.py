@@ -27,6 +27,8 @@ _MAX_EMPTY_RETRIES = 5
 # How often a running turn checks the channel's stop flag. /stop cancels the
 # turn (a model call, a tool, a helper agent) instead of waiting for the step.
 STOP_POLL_SECS = 0.2
+# How long a turn cancelled from outside waits for its work to unwind.
+CANCEL_WAIT_SECS = 5
 # Stored when a turn is cancelled from outside (restart, shutdown).
 INTERRUPTED_REPLY = "[Interrupted]"
 
@@ -265,7 +267,11 @@ class BackgroundAgent(ChatAgent):
                         raise  # this task is being cancelled too
                     raise TurnStopped() from None
         except asyncio.CancelledError:
-            task.cancel()  # e.g. a restart: don't leave the turn running
+            # e.g. a restart: don't leave the turn running, and let its
+            # cleanup (killing a bash command, …) finish before the turn is
+            # recorded as interrupted. Bounded, so shutdown can't hang on it.
+            task.cancel()
+            await asyncio.wait({task}, timeout=CANCEL_WAIT_SECS)
             raise
         return task.result()
 

@@ -368,3 +368,67 @@ async def test_helper_agent_tool_name_is_shown(web_agent):
     with patch("app.core.tool_calls.run_tool", side_effect=run_tool):
         await agent.agent_loop("go")
     assert "> price check › read_file [a.txt]..." in [m.content for m in _outgoing(mq)]
+
+
+def test_repeated_long_helper_name_stays_within_limit():
+    from app.core.agent import MAX_HELPER_NAME_CHARS
+
+    with patch("app.core.agent.Client"):
+        parent = _Parent()
+    first = parent.next_helper_label("y" * 60)
+    second = parent.next_helper_label("y" * 60)
+    assert len(first) == len(second) == MAX_HELPER_NAME_CHARS
+    assert second.endswith(" 2") and second != first
+
+
+@pytest.mark.asyncio
+async def test_cancelled_turn_waits_for_its_cleanup(web_agent):
+    """A turn cancelled from outside (restart) lets its tool's cleanup finish
+    before the interrupted reply is stored."""
+    agent, _web, _mq, store, client = web_agent
+    client.chat.completions.create = AsyncMock(
+        side_effect=[_tool_turn("bash", {"command": "sleep 100"})]
+    )
+    started = asyncio.Event()
+    events = []
+
+    async def slow_tool(**_kwargs):
+        started.set()
+        try:
+            await asyncio.sleep(100)
+        except asyncio.CancelledError:
+            await asyncio.sleep(0.05)  # cleanup that takes a moment
+            events.append("cleaned up")
+            raise
+
+    real_store = agent._store_unfinished_turn
+
+    def store_unfinished(*args, **kwargs):
+        events.append("stored")
+        real_store(*args, **kwargs)
+
+    with (
+        patch("app.core.tool_calls.run_tool", side_effect=slow_tool),
+        patch.object(agent, "_store_unfinished_turn", side_effect=store_unfinished),
+    ):
+        turn = asyncio.create_task(agent.agent_loop("go"))
+        await started.wait()
+        turn.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await turn
+    assert events == ["cleaned up", "stored"]
+    assert _history(store, agent)[-1] == ("assistant", INTERRUPTED_REPLY)
+
+
+def test_tui_shows_the_helper_label_on_its_results():
+    from app.cli.tui import Tui
+
+    printed = []
+    tui = Tui.__new__(Tui)
+    tui._interrupting = False
+    tui.print = lambda text: printed.append(str(text))
+    tui._set_activity = lambda _activity: None
+    tui.tool_result("bash", "ok", label="docs research")
+    tui.tool_result("bash", "ok")
+    assert printed[0].startswith("  ⎿ [docs research] ")
+    assert printed[1].startswith("  ⎿ ") and "[" not in printed[1]

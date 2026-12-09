@@ -38,8 +38,8 @@ class CliUI(Protocol):
     def tool_start(self, name: str, args: dict) -> None:
         """Show that a tool is about to run."""
 
-    def tool_result(self, name: str, result: str) -> None:
-        """Show a short summary of a tool's result."""
+    def tool_result(self, name: str, result: str, label: str | None = None) -> None:
+        """Show a short summary of a tool's result (``label``: the helper that ran it)."""
 
     def response(self, text: str) -> None:
         """Show the turn's final reply."""
@@ -123,7 +123,7 @@ class CliAgent(ChatAgent):
         self, label: str, tool_name: str, result: str
     ) -> None:
         if self.ui:
-            self.ui.tool_result(tool_name, result)
+            self.ui.tool_result(tool_name, result, label=label)
 
     async def _on_response(self, content: str | None) -> None:
         if content and content.strip():

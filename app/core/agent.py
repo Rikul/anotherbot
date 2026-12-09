@@ -485,7 +485,10 @@ class Agent(ABC):
         label = base or "helper 1"
         while label in self._helper_labels:
             n += 1
-            label = f"{base} {n}" if base else f"helper {n}"
+            suffix = f" {n}"
+            # Room for the suffix, so the label stays within the limit.
+            stem = base[: MAX_HELPER_NAME_CHARS - len(suffix)].rstrip()
+            label = f"{stem}{suffix}" if base else f"helper {n}"
         self._helper_labels.add(label)
         return label
 
