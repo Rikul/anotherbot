@@ -28,19 +28,28 @@ weakening its safety rules (no recursion, no forbidden tools in helpers).
 | Cost limit | **Iterations only.** `max_total_iterations` + timeouts + `max_concurrent`. No token budget; usage is still recorded and shown. |
 | Deleting a conversation with a running graph | **Refused** while any of its graph runs is `running`, `paused` or awaiting approval (like deleting another channel's active conversation). Finished runs stay and their `conversation_id` is set to NULL. |
 | First UI for monitoring/control | **Web UI.** In phase 3, the TUI and Telegram/Discord get text status lines and `/graph` commands only. The TUI panel and approval bar come later. |
+| Failed dependency (G1) | **Per-dependency `on_fail`**: `block` (default) or `continue`. With `continue`, the downstream node runs with an error note in place of that output. |
+| Mandatory approval (G3) | **`GRAPH_REQUIRE_APPROVAL`** = `none` (default), `sinks` or `all` forces approval gates on *model-started* graphs, whatever the spec says. |
+| Permissions (G5) | Helpers and nodes with a prompting parent ask through it, in `HelperAgent` itself, so `helper_agent` is fixed too. Detached user-started runs don't prompt: their toolsets are listed when they start. |
+
+Every gap found in [the use-case walkthroughs](agent-graph-use-cases.md) (G1–G13) is folded into the sections below and tagged with its id.
 
 ## Concepts
 
 | Term | Meaning |
 |---|---|
 | **GraphSpec** | Definition: nodes + edges + limits. JSON, validated, versioned (`spec_version: 1`). |
-| **Node** | `id`, `role` (title), `prompt` (template), optional `system_prompt`, `toolset` (default `helper`), `max_iterations` (default 30), `timeout_s`, `requires_approval` (bool), `depends_on: [node ids]`. |
+| **Node** | `id`, `role` (title), `prompt` (template), optional `system_prompt`, `toolset` (default `helper`), `max_iterations` (default 30), `timeout_s`, `requires_approval` (bool), `approval_timeout_s` (default 86400) + `on_approval_timeout` (`skip` \| `fail`, default `fail`), `depends_on`. |
+| **Dependency** | An entry of `depends_on`: a node id (shorthand for `{"id": …, "on_fail": "block"}`) or `{"id", "on_fail": "block" \| "continue"}` (G1). |
 | **GraphRun** | One execution of a spec: run id, status, per-node `NodeRun`s, totals. |
 | **NodeRun** | State machine + output, error, timings, iterations, usage, last activity. |
 | **GraphEvent** | Small dict published on every state change / tool start / thinking line. |
 
 Prompt templating: `{{inputs.<name>}}` for run inputs and `{{nodes.<id>.output}}`
 for upstream outputs (only from declared `depends_on`, checked at validation).
+For a failed or cancelled `on_fail: continue` dependency, the template gets
+`[node <id> failed: <error>]` instead (G1). A skipped dependency gives
+whatever text the user supplied, or `[node <id> skipped]`.
 Upstream text is inserted inside `<node_output id="…">` fences with a note
 that it is data, not instructions — the same pattern as `<saved_memories>`.
 
@@ -57,7 +66,8 @@ Example:
     {"id": "code",    "role": "Code scout", "toolset": "read_only",
      "prompt": "Find where {{inputs.topic}} is handled in this repo."},
     {"id": "write",   "role": "Writer", "toolset": "utility",
-     "depends_on": ["search", "code"], "requires_approval": true,
+     "depends_on": ["search", {"id": "code", "on_fail": "continue"}],
+     "requires_approval": true,
      "prompt": "Write a summary using:\n{{nodes.search.output}}\n{{nodes.code.output}}"}
   ],
   "limits": {"max_concurrent": 3, "max_total_iterations": 200, "timeout_s": 1800}
@@ -71,9 +81,14 @@ pending ──deps done──▶ ready ──slot free──▶ running ──�
    │                     │  ▲                 │   ├──▶ failed ──retry──▶ ready
    │                     │  └─approve─ awaiting_approval (requires_approval)
    │                     │                    │   └──▶ cancelled ──retry──▶ ready
-   └─ upstream failed/cancelled ─▶ blocked     └── pause ─▶ paused ─resume─▶ running
+   └─ a `block` dep failed/cancelled ─▶ blocked └── pause ─▶ paused ─resume─▶ running
 skip (any non-running state) ─▶ skipped (user-provided or empty output, counts as done)
+awaiting_approval ── approval_timeout_s ─▶ skipped | failed   (on_approval_timeout)
 ```
+
+A failed or cancelled dependency with `on_fail: continue` counts as done for
+readiness (G1). A node becomes `blocked` only through `block` dependencies,
+and a retry or skip upstream unblocks it again.
 
 Run status: `running`, `paused` (no new nodes start; running nodes pause at
 their next step), `succeeded`, `failed` (a node failed and nothing else can
@@ -96,6 +111,13 @@ proceed), `cancelled`, `interrupted` (process restarted mid-run).
   When the graph is started *by the model*, node toolsets must additionally be
   within `HELPER_TOOLSET_CHOICES` (narrow, never widen); only a user-started
   graph (command / web UI) may name other toolsets such as `shell` or `mcp:<server>`.
+- **Origin policies** are applied after parsing, by `apply_origin_policy(spec, origin)`:
+  - `origin="model"`: `GRAPH_REQUIRE_APPROVAL` sets `requires_approval` on the
+    sink nodes (`sinks`) or every node (`all`). The tool result and the panel
+    say which gates were added (G3).
+  - `origin="schedule"`: specs with `requires_approval` nodes are refused,
+    unless the scheduled task sets `auto_skip_approval`, which turns those
+    gates into automatic skips (G10).
 
 ### 2. Node agent — `app/core/graph_node_agent.py` (new)
 
@@ -118,6 +140,19 @@ A detached run (`wait=false`, or a run started from `/graph run` or the web UI)
 has no parent turn to follow. It runs with `parent=None`, so `/stop` doesn't
 end it; `/graph cancel` does.
 
+**Permissions (G5).** `HelperAgent._check_permission` asks the parent when
+`parent.prompts_for_tools and not parent.auto_approve`. It calls a new
+`parent._ask_helper_permission(label, tool, args)`, which for `CliAgent` is
+the existing UI prompt labelled `<role> › tool` and serialised by the same
+permission lock. Read-only tools still pass without a prompt, and an
+"always allow" answer adds to the parent's `allowed_tools`. Because this lives
+in `HelperAgent`, it also fixes `helper_agent` helpers, which today never ask
+in TUI `ask` mode. Without a prompting parent (the bot, scheduled tasks and
+detached runs), nodes don't prompt: a user-started run lists its node
+toolsets in the `/graph run` reply, so starting it is the approval. A
+model-started detached run is refused while its parent prompts: in `ask`
+mode, `wait=false` isn't allowed, because no one would be asked later.
+
 - Set `saves_trajectories = True` so `_note_llm_call` collects `_llm_calls`
   (iterations, latency, usage), but override `_save_trajectory` so the turn is
   stored in `graph_node_runs.trajectory` instead of the `trajectories` table.
@@ -129,7 +164,10 @@ end it; `/graph cancel` does.
     this, since `_run_stoppable` already cancels the parent's turn task.
 - **Pause** is cooperative: `_should_stop` ends the loop at a step boundary,
   and the `NodeAgent` keeps `self.messages`. **Resume** calls `_loop` again on
-  the same messages with a short "continue" user message.
+  the same messages with a short "continue" user message. A pause doesn't
+  interrupt a running tool. The `/graph pause` reply and the UI say "pausing
+  after the current tool (bash, 1m 20s)", and point to cancel for an immediate
+  stop (G7).
 - **Hard cancel** reuses the `_run_stoppable` pattern from
   `BackgroundAgent`: the node runs as a task, which is cancelled and waited for
   up to `CANCEL_WAIT_SECS`. A stopped node returns `STOPPED_REPLY` as its
@@ -146,6 +184,15 @@ end it; `/graph cancel` does.
   order, start up to `max_concurrent` `NodeAgent` tasks, `await asyncio.wait(
   FIRST_COMPLETED)`, update states, repeat. A `asyncio.Event` wakes the loop on
   any control command.
+- **Run start checks (G9):** every `mcp:<server>` a node names must be
+  connected (`mcp_manager`). Otherwise that node fails at once with "MCP server
+  <name> is not connected" instead of running without tools. Its `on_fail`
+  dependents decide what happens next, and the check is repeated when a node
+  is retried.
+- **Approval clock (G2):** time in `awaiting_approval` (and in a paused run)
+  doesn't count toward the run's `timeout_s`. The run clock stops and its own
+  `approval_timeout_s` runs instead; on expiry the node follows
+  `on_approval_timeout`.
 - Enforces limits: per-node `timeout_s` (`asyncio.wait_for`), run timeout,
   `max_total_iterations` across nodes (the runner checks the sum in
   `_on_iteration` and stops nodes when exceeded). There is no token budget, by
@@ -170,7 +217,10 @@ note(run_id, node_id, text)              # phase 4
 
 All control calls validate state transitions and return a human-readable
 result (reused verbatim by commands, tool and HTTP API). Keep at most
-`MAX_ACTIVE_GRAPH_RUNS` (3) concurrently.
+`MAX_ACTIVE_GRAPH_RUNS` (3) concurrently. `active_for(conversation_id)` serves
+the delete refusal. `resolve(run_ref, node_ref)` accepts `g12` or `12`, and a
+node id or any unique prefix of one; an ambiguous prefix lists the matches
+(G12).
 
 ### 4. Events / monitoring — `app/core/graph_events.py` (new)
 
@@ -186,7 +236,9 @@ result (reused verbatim by commands, tool and HTTP API). Keep at most
 
 ```
 graph_specs     (id, name UNIQUE, spec JSON, created_at, updated_at)
-graph_runs      (id, spec JSON snapshot, inputs JSON, status, origin_channel,
+graph_runs      (id INTEGER PRIMARY KEY AUTOINCREMENT  -- shown as g<id> (G12),
+                 spec JSON snapshot, origin ('model'|'user'|'schedule'),
+                 task_id NULL, notified_at NULL, auto_resumed INTEGER DEFAULT 0, inputs JSON, status, origin_channel,
                  conversation_id, result, created_at, finished_at, usage JSON)
 graph_node_runs (run_id, node_id, status, attempt, prompt, output, error,
                  started_at, finished_at, iterations, usage JSON,
@@ -197,6 +249,10 @@ graph_node_runs (run_id, node_id, status, attempt, prompt, output, error,
   rebuild the UI.
 - On startup, runs still `running`/`paused` become `interrupted`; `/graph resume
   <run>` restarts unfinished nodes, reusing outputs of succeeded ones.
+- **Auto-resume (G10):** an interrupted run with `origin="schedule"` and
+  `auto_resumed=0` is resumed once by `ScheduledTasks` on startup, and the flag
+  is set. A second interruption leaves it for the user, and the task output
+  records `interrupted`.
 - Conversation deletion: `delete_conversation_cmd` refuses while the
   conversation has an active run (`GraphManager.active_for(conversation_id)`).
   `ConversationStore.delete()` sets `graph_runs.conversation_id` to NULL for
@@ -214,9 +270,13 @@ graph_node_runs (run_id, node_id, status, attempt, prompt, output, error,
   helpers of the calling agent, so their activity shows in the channel as
   `<role> › tool`, and `/stop` cancels the whole run along with the turn.
   `wait=false` returns the run id at once and detaches the run (see section 2).
-- `agent_graph_status(run_id)` — compact per-node table, for the model to poll
-  when `wait=false`. (Control stays with the user in v1; the model can only
-  start and read.)
+- `agent_graph_status(run_id)` — compact per-node table, plus a node's full
+  output on request (`node_id`), for the model to poll when `wait=false` and
+  to read finished results. (Control stays with the user in v1; the model can
+  only start and read.)
+- When the result of a run with `wait=true` comes back, the tool result lists
+  the gates added by `GRAPH_REQUIRE_APPROVAL` and any `continue` dependencies
+  that failed, so the model knows the result is partial (G1, G3).
 - `CliAgent._check_permission` prompts for `run_agent_graph` as for any
   non-read-only tool, showing node roles and toolsets.
 
@@ -224,19 +284,44 @@ graph_node_runs (run_id, node_id, status, attempt, prompt, output, error,
 web all get them): `/graph` with subcommands `list`, `show <run>`, `run <name>
 [k=v …]`, `pause|resume|cancel <run> [node]`, `retry <run> <node>`, `skip <run>
 <node> [text]`, `approve <run> <node>`, `specs`, `save <name>` (from the last
-run). Control subcommands must be handled **outside the message queue**, like
+run). `/graph` with no arguments lists active runs (G12). Run and node
+references go through `GraphManager.resolve()` (short ids, prefixes). Replies
+are formatted per channel (G13): Telegram and Discord get one line per node
+(`✓ triage-1 · ▶ triage-2 (web_fetch) · ⏸ write · ✗ pgvector`) and a short
+output preview with a `/graph show g9 <node>` hint; the web and TUI get the
+full table. Control subcommands must be handled **outside the message queue**, like
 `/stop` — a queued `/graph pause` would wait behind the very turn running the
 graph. Implement as an `answered_elsewhere`-style early path in each channel
 handler and in the TUI's `run_command`, all calling `GraphManager`.
 
 **Channel progress:**
 
+- **Approval requests (G4)** always also send a status line to the origin
+  channel: "g7 › outline is waiting for approval: `/graph approve g7 outline`".
+  On the web it links to the panel. This is how a user blocked in a `wait=true`
+  turn learns why it's paused.
+- **Finished detached runs (G8, G11):**
+  - **Notification:** when a run with `wait=false` (or a user-started run)
+    ends, the origin channel gets a notification through its mq (status and
+    the sink output, cut to fit). It isn't stored in the conversation history,
+    so the "every turn stores a reply" pairing stays intact.
+  - **Telling the model:** the next turn in that conversation gets a
+    `## Finished graph runs` section from `get_default_sys_prompt()` (run id,
+    status, the first 300 characters of the result, fenced like
+    `<saved_memories>` because node output is untrusted). It lists runs with
+    `notified_at` NULL and sets the column once the prompt is built, so the
+    model can say "g9 finished" and call `agent_graph_status` for the rest.
 - `BackgroundAgent`: per-tool activity already arrives through the helper
   report hooks (`<role> › tool`). Add node state lines (started, awaiting
   approval, done, failed) through the mq. For Telegram/Discord, send these
   instead of every tool line, throttled. Where the platform allows it, edit in
   place, e.g. Telegram `edit_message_text` (phase 3).
-- TUI: busy line shows `graph 2/5 · write: awaiting approval`; a pinned panel
+- TUI (phase 3, text only; G6): a `Tui` subscriber to the event bus prints
+  node state lines into the pane (`print_threadsafe` is not needed; it runs on
+  the loop). A status-bar part shows active runs whether or not a turn is
+  running (`graph g8 3/5`, `g7 ⏸ approval`). During a `wait=true` turn, the
+  busy line shows `graph 2/5 · write: awaiting approval`.
+- TUI (phase 3b): a pinned panel
   (toggle with a key, e.g. Ctrl+G) rendering a rich `Tree`/`Table` of nodes;
   approval requests reuse the permission-bar mechanism (`y` approve / `n` skip /
   `e` edit prompt).
@@ -265,7 +350,9 @@ handler and in the TUI's `run_command`, all calling `GraphManager`.
 ### 8. Config
 
 Constants in `graph_spec.py`, optional env overrides via `config.load()`:
-`GRAPH_MAX_NODES`, `GRAPH_MAX_CONCURRENT`, `GRAPH_MAX_ACTIVE_RUNS`. Add them
+`GRAPH_MAX_NODES`, `GRAPH_MAX_CONCURRENT`, `GRAPH_MAX_ACTIVE_RUNS`,
+`GRAPH_REQUIRE_APPROVAL` (`none`|`sinks`|`all`; invalid values raise
+`ValueError` in `config.load()`). Add them
 to `CONFIG_ENV_VARS` in `tests/conftest.py` and to `app/.env.example`.
 
 ## Phases
@@ -273,21 +360,28 @@ to `CONFIG_ENV_VARS` in `tests/conftest.py` and to `app/.env.example`.
 1. **Core engine (no UI).** `graph_spec`, `NodeAgent`, `GraphRunner`,
    `GraphManager`, in-memory only; `_on_iteration` hook and pre-call
    `_should_stop` in `Agent`; `run_agent_graph` tool with `wait=true`;
-   forbidden-tool updates. *Exit:* a 3-node DAG runs in parallel/serial order
+   forbidden-tool updates; `on_fail` dependencies (G1); permission forwarding
+   to a prompting parent in `HelperAgent` (G5, ships first as a standalone fix
+   for `helper_agent`). *Exit:* a 3-node DAG runs in parallel/serial order
    in tests with a mocked client.
 2. **Control + persistence.** State machine with pause/resume/cancel/retry/
-   skip/approve; `graph_store` tables; `interrupted` on startup + resume;
-   `/graph` commands handled outside the queue; restart integration.
+   skip/approve; approval clock and timeout (G2); pause wording (G7); MCP
+   checks at start (G9); `graph_store` tables with short ids, and ref
+   resolution (G12); `interrupted` on startup + resume; `/graph` commands
+   handled outside the queue; restart integration.
 3. **Web monitoring + control.** Event bus; web API, WS events and the Graphs
    panel with node actions. Other channels get only text status lines
-   (TUI busy line, throttled Telegram/Discord node-state messages) and
-   `/graph` commands.
+   (TUI subscriber and status-bar part (G6), throttled Telegram/Discord
+   node-state messages, compact bot format (G13)) and `/graph` commands;
+   approval requests sent to the origin channel (G4).
 3b. **TUI panel.** Node panel (Ctrl+G) and the approval bar in the TUI;
    Telegram edit-in-place.
 4. **Richer control.** Edit prompt on approve/retry, inject notes into running
-   nodes, saved specs (`/graph save`, `/graph run
+   nodes, `GRAPH_REQUIRE_APPROVAL` (G3), finished-run notification and
+   system-prompt section (G8, G11), saved specs (`/graph save`, `/graph run
    <name>`), `wait=false` + `agent_graph_status`.
-5. **Extensions.** Scheduled tasks that run a saved graph; conditional edges
+5. **Extensions.** Scheduled tasks that run a saved graph, with the
+   `schedule` origin policy and one auto-resume (G10); conditional edges
    (`when: "contains:APPROVED"` on a dependency) and bounded review loops
    (`max_rounds`); MCP-backed node roles for user-started graphs.
 
@@ -295,14 +389,20 @@ to `CONFIG_ENV_VARS` in `tests/conftest.py` and to `app/.env.example`.
 
 - `tests/test_graph_spec.py`: valid spec; duplicate id; unknown dep; cycle;
   bad template reference; forbidden toolset; model-started vs user-started
-  toolset rules; limits.
+  toolset rules; limits; dependency shorthand vs `{"id", "on_fail"}`;
+  `apply_origin_policy` for `GRAPH_REQUIRE_APPROVAL` none/sinks/all and for
+  `schedule` (refused / `auto_skip_approval`).
 - `tests/test_graph_runner.py` (mock `app.core.agent.Client` as today):
   topo order and parallelism (`max_concurrent` respected, measured with
   events); upstream output reaches downstream prompt fenced; failure → blocked
   descendants; retry resets descendants; skip unblocks; approval gate waits;
   pause stops at step boundary and resume continues same messages; cancel of a
   node with a hung threaded tool; iteration budget; timeouts; restart pending
-  stops new nodes. With a parent: node activity reaches the parent's
+  stops new nodes. `on_fail: continue` runs downstream with the error note,
+  `block` blocks; approval time is excluded from the run timeout, and
+  `approval_timeout_s` skips or fails; a missing MCP server fails the node at
+  start; `resolve()` handles `g12`, `12`, prefixes and ambiguous prefixes.
+  With a parent: node activity reaches the parent's
   `_on_helper_*` hooks under unique role labels, and the parent's stop cancels
   every running node. Detached: the parent's stop leaves the run alone.
 - `tests/test_graph_store.py`: transitions persisted; startup marks
@@ -312,9 +412,20 @@ to `CONFIG_ENV_VARS` in `tests/conftest.py` and to `app/.env.example`.
   `ConversationStore.delete()`) refused while the conversation has an active
   graph run.
 - `tests/test_agent.py`: `_on_iteration` called; `_should_stop` before call.
+- `tests/test_helper_agent_tool.py` / `test_tui.py`: a helper with a
+  prompting `CliAgent` parent asks through it (labelled, serialised, read-only
+  tools skip, "always" sticks, deny returns the refusal); no prompt with
+  `auto_approve` or without a parent; `wait=false` refused in `ask` mode.
+- `tests/test_agent.py` (prompt): the `## Finished graph runs` section lists
+  unnotified runs once, fenced, and sets `notified_at`.
+- `tests/test_scheduled_tasks*.py`: one auto-resume of an interrupted
+  scheduled run, none after the second interruption.
 - `tests/test_toolsets.py`: graph tools in `HELPER_FORBIDDEN_TOOLS`, not in
   `HELPER_TOOLSET_CHOICES` groups.
-- `tests/test_commands.py`: `/graph` subcommands; control path bypasses queue.
+- `tests/test_commands.py`: `/graph` subcommands; control path bypasses queue;
+  bare `/graph` lists active runs; compact vs full format per channel; pause
+  reply mentions the running tool.
+- `tests/test_config.py`: `GRAPH_REQUIRE_APPROVAL` values and invalid value.
 - `tests/test_web_channel.py`: API endpoints (auth required, Origin check on
   POST), snapshot on connect, events broadcast.
 - `tests/test_tui.py`: busy line text, approval bar answers.
@@ -328,7 +439,13 @@ to `CONFIG_ENV_VARS` in `tests/conftest.py` and to `app/.env.example`.
   prompt in `ask` mode, which shows the node count. A token budget was
   considered and left out (decision above); revisit if per-iteration cost
   proves too variable.
-- **Prompt injection across nodes:** web/file output flows downstream. Fencing +
+- **Permission prompts from many nodes (G5):** a model-started graph in TUI
+  `ask` mode can queue many prompts. They are serialised and labelled, and
+  "a" (always for this tool) or "!" (approve all) answer them in bulk. If that
+  still proves noisy, the start prompt could offer "approve all for this run".
+- **Prompt injection across nodes:** web/file output flows downstream. The
+  finished-runs prompt section carries node output too, so it's fenced and
+  capped. Fencing +
   nodes never get memory writes or graph tools; downstream nodes inherit the
   "untrusted output seen" status for the core-memory guard.
 - **Threaded tool lock:** threaded tools run one at a time globally

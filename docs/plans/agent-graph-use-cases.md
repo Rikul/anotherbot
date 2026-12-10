@@ -2,8 +2,8 @@
 
 Four scenarios traced through [`agent-graph.md`](agent-graph.md), step by step,
 to check the design against real flows. Each one ends with the **gaps** it
-exposed. The proposed fixes are collected at the end; they aren't in the plan
-yet.
+exposed. All gaps are now folded into the plan (G1 and G3 confirmed as
+proposed); the table at the end shows where each one went.
 
 | # | Use case | Started by | Channel | Mode | Exercises |
 |---|---|---|---|---|---|
@@ -272,7 +272,7 @@ node's trajectory there.
 
 ---
 
-## Proposed changes to the plan
+## Changes made to the plan
 
 | Gap | Proposed change | Plan section | Phase |
 |---|---|---|---|
@@ -291,4 +291,5 @@ node's trajectory there.
 
 There was also a pre-existing issue that graphs make bigger. Today
 `helper_agent` helpers never prompt in TUI `ask` mode, even with `files` or
-`web`. G5's fix belongs in `HelperAgent` itself, which covers both.
+`web`. G5's fix is placed in `HelperAgent` itself and ships first in phase 1,
+so it covers both.
