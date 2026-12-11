@@ -40,6 +40,17 @@ def current_dir() -> str | None:
         return None
 
 
+def _add_text_column(conn, table: str, column: str) -> None:
+    """``ALTER TABLE … ADD COLUMN`` that tolerates the column already existing:
+    another process starting on the same older database may have added it
+    between our ``PRAGMA table_info`` and this call."""
+    try:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+    except sqlite3.OperationalError as e:
+        if "duplicate column" not in str(e).lower():
+            raise
+
+
 # "<base> (fork)" or "<base> (fork N)"; group 1 is the base, group 2 is N.
 _FORK_SUFFIX = re.compile(r"^(.*) \(fork(?: (\d+))?\)$")
 
@@ -97,7 +108,7 @@ class ConversationStore:
                 }
                 for col in ("cwd", "last_channel"):
                     if col not in conv_cols:
-                        conn.execute(f"ALTER TABLE conversations ADD COLUMN {col} TEXT")
+                        _add_text_column(conn, "conversations", col)
                 conn.execute("""
                     CREATE INDEX IF NOT EXISTS idx_conversations_cwd
                     ON conversations(cwd)

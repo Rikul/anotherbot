@@ -585,3 +585,15 @@ def test_schema_adds_cwd_columns_to_an_older_table(db):
     assert old["cwd"] is None and old["last_channel"] is None
     store.touch(1, cwd="/work/a", channel="cli")
     assert store.get_last_for_cwd("/work/a", "cli")["id"] == 1
+
+
+def test_adding_a_column_another_process_already_added_is_not_an_error(store, db):
+    from app.infra.conversations import _add_text_column
+
+    # As if a second process saw the column missing before the first added it.
+    with sqlite3.connect(db) as conn:
+        _add_text_column(conn, "conversations", "cwd")
+        _add_text_column(conn, "conversations", "extra")
+        _add_text_column(conn, "conversations", "extra")
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(conversations)")}
+    assert {"cwd", "extra"} <= cols
