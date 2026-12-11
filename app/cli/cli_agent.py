@@ -10,7 +10,7 @@ from ..channels.channel import ChannelType
 from ..core import runtime
 from ..core.agent import ChatAgent, MAX_CONTEXT_MESSAGES, get_default_sys_prompt
 from ..core.tool_calls import is_read_only
-from ..infra.conversations import ConversationStore
+from ..infra.conversations import ConversationStore, current_dir
 from ..infra.message_history import MessageHistory
 from ..infra.term_display import ANSI
 
@@ -76,9 +76,12 @@ class CliAgent(ChatAgent):
         self.store = ConversationStore()
         self.history = MessageHistory(channel_type=self.channel_str)
 
-        conv = self.store.get_last(self.channel_str)
+        # Each directory has its own conversation: resume the latest one last
+        # used here from the CLI, or start a new one.
+        cwd = current_dir()
+        conv = self.store.get_last_for_cwd(cwd, self.channel_str) if cwd else None
         if conv is None:
-            cid = self.store.create(self.channel_str)
+            cid = self.store.create(self.channel_str, cwd=cwd)
             conv = self.store.get(cid)
 
         self.conversation_id: int = conv["id"]

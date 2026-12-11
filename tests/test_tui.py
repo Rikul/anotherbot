@@ -113,7 +113,7 @@ def tui(tmp_path):
         patch("app.cli.cli_agent.MessageHistory"),
     ):
         store = store_cls.return_value
-        store.get_last.return_value = {"id": 1, "name": "New Conversation"}
+        store.get_last_for_cwd.return_value = {"id": 1, "name": "New Conversation"}
         store.load_messages.return_value = []
         store.get.return_value = {"id": 1, "name": "New Conversation"}
         t = Tui(console=console, history_file=None)
@@ -325,7 +325,7 @@ async def test_cli_agent_records_interrupted_turn():
         patch("app.cli.cli_agent.MessageHistory") as hist_cls,
         patch("app.cli.cli_agent.get_default_sys_prompt", return_value=""),
     ):
-        store_cls.return_value.get_last.return_value = {"id": 5, "name": "x"}
+        store_cls.return_value.get_last_for_cwd.return_value = {"id": 5, "name": "x"}
         store_cls.return_value.load_messages.return_value = []
         agent = CliAgent(ui=MagicMock())
 
@@ -355,7 +355,7 @@ async def test_cli_agent_ui_hooks():
         patch("app.cli.cli_agent.ConversationStore") as store_cls,
         patch("app.cli.cli_agent.MessageHistory"),
     ):
-        store_cls.return_value.get_last.return_value = {"id": 1, "name": "x"}
+        store_cls.return_value.get_last_for_cwd.return_value = {"id": 1, "name": "x"}
         store_cls.return_value.load_messages.return_value = []
         agent = CliAgent(ui=ui)
 
@@ -390,7 +390,7 @@ def test_untrusted_text_never_reaches_terminal_with_escapes():
         patch("app.cli.cli_agent.ConversationStore") as store_cls,
         patch("app.cli.cli_agent.MessageHistory"),
     ):
-        store_cls.return_value.get_last.return_value = {"id": 1, "name": "x"}
+        store_cls.return_value.get_last_for_cwd.return_value = {"id": 1, "name": "x"}
         store_cls.return_value.load_messages.return_value = []
         t = Tui(console=console, history_file=None)
 
@@ -1129,7 +1129,7 @@ def test_tui_with_dash_y_starts_yolo():
         patch("app.cli.cli_agent.ConversationStore") as store_cls,
         patch("app.cli.cli_agent.MessageHistory"),
     ):
-        store_cls.return_value.get_last.return_value = {"id": 1, "name": "x"}
+        store_cls.return_value.get_last_for_cwd.return_value = {"id": 1, "name": "x"}
         store_cls.return_value.load_messages.return_value = []
         t = Tui(console=console, history_file=None, auto_approve=True)
     assert t.agent.mode_name() == "yolo"
@@ -1168,3 +1168,54 @@ def test_tui_header_explains_read_only_with_auto_approve(tui):
     tui.agent.auto_approve = True  # Shift+Tab: still the read-only tools
     tui.show_conversation()
     assert "Read-only:" in _out(tui)
+
+
+def _tui_in(path, monkeypatch, db):
+    """A Tui started in ``path`` with a real ConversationStore on ``db``."""
+    from app.infra.conversations import ConversationStore
+
+    monkeypatch.chdir(path)
+    with (
+        patch("app.core.agent.Client"),
+        patch(
+            "app.cli.cli_agent.ConversationStore",
+            lambda: ConversationStore(db_path=db),
+        ),
+        patch("app.cli.cli_agent.MessageHistory"),
+    ):
+        return Tui(
+            console=Console(record=True, width=100, force_terminal=False),
+            history_file=None,
+        )
+
+
+def test_tui_resumes_the_conversation_of_the_current_directory(tmp_path, monkeypatch):
+    db = tmp_path / "app.db"
+    dir_a, dir_b = tmp_path / "a", tmp_path / "b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+
+    first_a = _tui_in(dir_a, monkeypatch, db).agent.conversation_id
+    conv = _tui_in(dir_a, monkeypatch, db).agent.store.get(first_a)
+    assert conv["cwd"] == str(dir_a) and conv["last_channel"] == "cli"
+    in_b = _tui_in(dir_b, monkeypatch, db).agent.conversation_id
+    assert in_b != first_a  # a new directory starts its own conversation
+
+    # Back in a: the same conversation, not b's newer one.
+    assert _tui_in(dir_a, monkeypatch, db).agent.conversation_id == first_a
+    assert _tui_in(dir_b, monkeypatch, db).agent.conversation_id == in_b
+
+
+def test_tui_follows_a_conversation_used_in_another_directory(tmp_path, monkeypatch):
+    db = tmp_path / "app.db"
+    dir_a, dir_b = tmp_path / "a", tmp_path / "b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    t = _tui_in(dir_a, monkeypatch, db)
+    cid = t.agent.conversation_id
+
+    # Continuing it from b (as after /load) moves it to b.
+    monkeypatch.chdir(dir_b)
+    t.agent.store.touch(cid, cwd=str(dir_b), channel="cli")
+    assert _tui_in(dir_b, monkeypatch, db).agent.conversation_id == cid
+    assert _tui_in(dir_a, monkeypatch, db).agent.conversation_id != cid

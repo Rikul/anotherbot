@@ -16,6 +16,7 @@ from ..core import mcp_manager as mcp
 from ..core import runtime
 from ..core.toolsets import AGENT_MODES, AUTO_APPROVE_MODES, PROMPTING_MODES, TOOLSETS
 from ..infra import skills, tracer
+from ..infra.conversations import current_dir
 from .channel import ChannelType
 
 if TYPE_CHECKING:
@@ -311,7 +312,7 @@ def new_conversation_cmd(agent: ConversationAgent) -> CommandHandler:
     """Build ``/new``: start a new conversation and switch to it."""
 
     async def _new(_args: str = "") -> str:
-        cid = agent.store.create(agent.channel_str)
+        cid = agent.store.create(agent.channel_str, cwd=current_dir())
         conv = agent.store.get(cid)
         agent.switch_conversation(conv)
         return f"Started new conversation [{conv['id']}] {conv['name']}"
@@ -442,7 +443,9 @@ def delete_conversation_cmd(agent: ConversationAgent) -> CommandHandler:
             if nxt is not None:
                 reply += f". Switched to conversation [{nxt['id']}] {nxt['name']}"
             else:
-                nxt = agent.store.get(agent.store.create(agent.channel_str))
+                nxt = agent.store.get(
+                    agent.store.create(agent.channel_str, cwd=current_dir())
+                )
                 reply += f". Started new conversation [{nxt['id']}] {nxt['name']}"
             agent.switch_conversation(nxt)
         return reply

@@ -512,3 +512,76 @@ def test_fork_copies_trajectories_to_the_new_messages(store, db):
     assert store.get_trajectory(msgs[1]["id"]) == {"x": 1}
     store.delete(cid)
     assert store.get_trajectory(msgs[1]["id"]) == {"x": 1}  # the fork keeps its copy
+
+
+# --- working directory and last channel ---
+
+
+def test_create_records_cwd_and_channel(store):
+    cid = store.create("cli", cwd="/work/a")
+    conv = store.get(cid)
+    assert conv["cwd"] == "/work/a"
+    assert conv["last_channel"] == "cli"
+
+
+def test_touch_updates_cwd_and_last_channel(store):
+    cid = store.create("web", cwd="/srv")
+    store.touch(cid, cwd="/work/b", channel="cli")
+    conv = store.get(cid)
+    assert conv["cwd"] == "/work/b"
+    assert conv["last_channel"] == "cli"
+    assert conv["channel"] == "web"  # the creating channel never changes
+
+
+def test_touch_without_cwd_or_channel_keeps_them(store):
+    cid = store.create("cli", cwd="/work/a")
+    store.touch(cid)
+    conv = store.get(cid)
+    assert conv["cwd"] == "/work/a"
+    assert conv["last_channel"] == "cli"
+
+
+def test_get_last_for_cwd_picks_most_recent_in_that_dir(store):
+    older = store.create("cli", cwd="/work/a")
+    store.create("cli", cwd="/work/b")
+    newer = store.create("cli", cwd="/work/a")
+    assert store.get_last_for_cwd("/work/a", "cli")["id"] == newer
+    store.touch(older, cwd="/work/a", channel="cli")
+    assert store.get_last_for_cwd("/work/a", "cli")["id"] == older
+    assert store.get_last_for_cwd("/work/c", "cli") is None
+
+
+def test_get_last_for_cwd_matches_the_last_channel(store):
+    cid = store.create("web", cwd="/work/a")
+    assert store.get_last_for_cwd("/work/a", "cli") is None
+    store.touch(cid, cwd="/work/a", channel="cli")  # continued from the CLI
+    assert store.get_last_for_cwd("/work/a", "cli")["id"] == cid
+    store.touch(cid, channel="web")  # now in use on the web again
+    assert store.get_last_for_cwd("/work/a", "cli") is None
+
+
+def test_list_and_fork_carry_cwd_and_last_channel(store):
+    cid = store.create("web", cwd="/work/a")
+    fork_id = store.fork(cid, "cli")
+    fork = store.get(fork_id)
+    assert fork["cwd"] == "/work/a" and fork["last_channel"] == "cli"
+    rows = {r["id"]: r for r in store.list()}
+    assert rows[cid]["cwd"] == "/work/a" and rows[cid]["last_channel"] == "web"
+
+
+def test_schema_adds_cwd_columns_to_an_older_table(db):
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "CREATE TABLE conversations (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "name TEXT NOT NULL DEFAULT 'New Conversation', channel TEXT NOT NULL, "
+            "parent_id INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO conversations (name, channel, created_at, updated_at) "
+            "VALUES ('old', 'cli', '2024-01-01', '2024-01-01')"
+        )
+    store = ConversationStore(db_path=db)
+    old = store.get(1)
+    assert old["cwd"] is None and old["last_channel"] is None
+    store.touch(1, cwd="/work/a", channel="cli")
+    assert store.get_last_for_cwd("/work/a", "cli")["id"] == 1
