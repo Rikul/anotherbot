@@ -1195,15 +1195,38 @@ def test_tui_resumes_the_conversation_of_the_current_directory(tmp_path, monkeyp
     dir_a.mkdir()
     dir_b.mkdir()
 
-    first_a = _tui_in(dir_a, monkeypatch, db).agent.conversation_id
-    conv = _tui_in(dir_a, monkeypatch, db).agent.store.get(first_a)
+    t = _tui_in(dir_a, monkeypatch, db)
+    in_a = t.agent.conversation_id
+    conv = t.agent.store.get(in_a)
     assert conv["cwd"] == str(dir_a) and conv["last_channel"] == "cli"
-    in_b = _tui_in(dir_b, monkeypatch, db).agent.conversation_id
-    assert in_b != first_a  # a new directory starts its own conversation
+    in_b = t.agent.store.create("cli", cwd=str(dir_b))  # newer, in b
 
-    # Back in a: the same conversation, not b's newer one.
-    assert _tui_in(dir_a, monkeypatch, db).agent.conversation_id == first_a
+    # Back in a: a's conversation, not b's newer one.
+    assert _tui_in(dir_a, monkeypatch, db).agent.conversation_id == in_a
     assert _tui_in(dir_b, monkeypatch, db).agent.conversation_id == in_b
+
+
+def test_tui_in_a_new_directory_loads_the_most_recent_conversation(
+    tmp_path, monkeypatch
+):
+    db = tmp_path / "app.db"
+    dir_a, dir_new = tmp_path / "a", tmp_path / "new"
+    dir_a.mkdir()
+    dir_new.mkdir()
+    t = _tui_in(dir_a, monkeypatch, db)
+    older = t.agent.conversation_id
+    recent = t.agent.store.create("cli", cwd=str(dir_a))
+    t.agent.store.create("web", cwd=str(dir_new))  # another channel's: ignored
+
+    assert _tui_in(dir_new, monkeypatch, db).agent.conversation_id == recent
+    assert older != recent
+
+
+def test_tui_with_no_conversations_starts_one_in_the_directory(tmp_path, monkeypatch):
+    db = tmp_path / "app.db"
+    t = _tui_in(tmp_path, monkeypatch, db)
+    conv = t.agent.store.get(t.agent.conversation_id)
+    assert conv["cwd"] == str(tmp_path) and conv["last_channel"] == "cli"
 
 
 def test_tui_follows_a_conversation_used_in_another_directory(tmp_path, monkeypatch):
@@ -1218,4 +1241,6 @@ def test_tui_follows_a_conversation_used_in_another_directory(tmp_path, monkeypa
     monkeypatch.chdir(dir_b)
     t.agent.store.touch(cid, cwd=str(dir_b), channel="cli")
     assert _tui_in(dir_b, monkeypatch, db).agent.conversation_id == cid
-    assert _tui_in(dir_a, monkeypatch, db).agent.conversation_id != cid
+    other_a = t.agent.store.create("cli", cwd=str(dir_a))
+    t.agent.store.touch(cid, cwd=str(dir_b), channel="cli")  # cid is the newest
+    assert _tui_in(dir_a, monkeypatch, db).agent.conversation_id == other_a
