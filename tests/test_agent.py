@@ -51,7 +51,7 @@ def make_agent(auto_approve=True, max_iterations=10):
             with patch("app.cli.cli_agent.MessageHistory") as MockHistory:
                 MockHistory.return_value.get_history.return_value = []
                 with patch("app.cli.cli_agent.ConversationStore") as MockStore:
-                    MockStore.return_value.get_last.return_value = _MOCK_CONV
+                    MockStore.return_value.get_last_for_cwd.return_value = _MOCK_CONV
                     MockStore.return_value.get.return_value = _MOCK_CONV
                     MockStore.return_value.load_messages.return_value = []
                     MockStore.return_value.count_user_messages.return_value = 0
@@ -72,7 +72,7 @@ def patch_config():
 @pytest.fixture(autouse=True)
 def patch_store():
     with patch("app.cli.cli_agent.ConversationStore") as MockStore:
-        MockStore.return_value.get_last.return_value = _MOCK_CONV
+        MockStore.return_value.get_last_for_cwd.return_value = _MOCK_CONV
         MockStore.return_value.get.return_value = _MOCK_CONV
         MockStore.return_value.load_messages.return_value = []
         MockStore.return_value.count_user_messages.return_value = 0
@@ -582,3 +582,15 @@ async def test_agent_loop_passes_tool_mode_to_sys_prompt():
     ) as get_prompt:
         await agent.agent_loop("Hello")
     assert get_prompt.call_args.args[0]["tool_mode"] == "readonly"
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_records_cwd_and_channel_on_the_conversation(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    agent, _ = make_agent()
+    await agent.agent_loop("hello")
+    agent.store.touch.assert_called_with(
+        agent.conversation_id, cwd=str(tmp_path), channel="cli"
+    )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import sqlite3
 from datetime import datetime
@@ -11,6 +12,44 @@ from pathlib import Path
 
 from ..config import APP_DB, PROJECT_HOME, get_db_connection
 from .app_logging import log
+
+# Columns returned by get()/get_last()/get_last_for_cwd(), in order.
+_CONV_COLS = (
+    "id",
+    "name",
+    "channel",
+    "parent_id",
+    "created_at",
+    "updated_at",
+    "cwd",
+    "last_channel",
+)
+_SELECT_CONV = f"SELECT {', '.join(_CONV_COLS)} FROM conversations"
+
+
+def _conv_row(row) -> dict | None:
+    return None if row is None else dict(zip(_CONV_COLS, row))
+
+
+def current_dir() -> str | None:
+    """The process's working directory, recorded as a conversation's ``cwd``;
+    ``None`` if it can't be read (e.g. it was deleted)."""
+    try:
+        return os.getcwd()
+    except OSError:
+        return None
+
+
+def _add_text_column(conn, table: str, column: str) -> None:
+    """``ALTER TABLE … ADD COLUMN`` that tolerates the column already existing:
+    another process starting on the same older database may have added it
+    between our ``PRAGMA table_info`` and this call."""
+    try:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+    except sqlite3.OperationalError as e:
+        if "duplicate column" not in str(e).lower():
+            raise
+
 
 # "<base> (fork)" or "<base> (fork N)"; group 1 is the base, group 2 is N.
 _FORK_SUFFIX = re.compile(r"^(.*) \(fork(?: (\d+))?\)$")
@@ -61,6 +100,18 @@ class ConversationStore:
                 conn.execute("""
                     CREATE INDEX IF NOT EXISTS idx_conversations_channel
                     ON conversations(channel)
+                """)
+                # Where and through which channel the conversation was last
+                # used (set by create() and touch()); NULL for older rows.
+                conv_cols = {
+                    row[1] for row in conn.execute("PRAGMA table_info(conversations)")
+                }
+                for col in ("cwd", "last_channel"):
+                    if col not in conv_cols:
+                        _add_text_column(conn, "conversations", col)
+                conn.execute("""
+                    CREATE INDEX IF NOT EXISTS idx_conversations_cwd
+                    ON conversations(cwd)
                 """)
                 # Ensure messages table exists (MessageHistory may not have run yet)
                 conn.execute("""
@@ -148,16 +199,24 @@ class ConversationStore:
             raise
 
     def create(
-        self, channel: str, name: str = "New Conversation", parent_id: int = None
+        self,
+        channel: str,
+        name: str = "New Conversation",
+        parent_id: int = None,
+        cwd: str | None = None,
     ) -> int:
-        """Create a conversation for ``channel`` and return its ID (name trimmed to 80 chars)."""
+        """Create a conversation for ``channel`` and return its ID (name trimmed to 80 chars).
+
+        ``cwd`` is recorded as its working directory, and ``channel`` as the
+        channel that last used it.
+        """
         clean = name.strip()[:80] or "New Conversation"
         now = datetime.now().isoformat()
         with _fk_conn(self.db_path) as conn:
             cid = conn.execute(
-                "INSERT INTO conversations (name, channel, parent_id, created_at, updated_at) "
-                "VALUES (?,?,?,?,?)",
-                (clean, channel, parent_id, now, now),
+                "INSERT INTO conversations (name, channel, parent_id, created_at, "
+                "updated_at, cwd, last_channel) VALUES (?,?,?,?,?,?,?)",
+                (clean, channel, parent_id, now, now, cwd, channel),
             ).lastrowid
         return cid
 
@@ -165,39 +224,34 @@ class ConversationStore:
         """Return the conversation with this ID as a dict, or ``None`` if it doesn't exist."""
         with _fk_conn(self.db_path) as conn:
             row = conn.execute(
-                "SELECT id, name, channel, parent_id, created_at, updated_at "
-                "FROM conversations WHERE id=?",
-                (conversation_id,),
+                f"{_SELECT_CONV} WHERE id=?", (conversation_id,)
             ).fetchone()
-        if row is None:
-            return None
-        return {
-            "id": row[0],
-            "name": row[1],
-            "channel": row[2],
-            "parent_id": row[3],
-            "created_at": row[4],
-            "updated_at": row[5],
-        }
+        return _conv_row(row)
 
     def get_last(self, channel: str) -> dict | None:
         """Return ``channel``'s most recently updated conversation, or ``None`` if it has none."""
         with _fk_conn(self.db_path) as conn:
             row = conn.execute(
-                "SELECT id, name, channel, parent_id, created_at, updated_at "
-                "FROM conversations WHERE channel=? ORDER BY updated_at DESC, id DESC LIMIT 1",
+                f"{_SELECT_CONV} WHERE channel=? ORDER BY updated_at DESC, id DESC LIMIT 1",
                 (channel,),
             ).fetchone()
-        if row is None:
-            return None
-        return {
-            "id": row[0],
-            "name": row[1],
-            "channel": row[2],
-            "parent_id": row[3],
-            "created_at": row[4],
-            "updated_at": row[5],
-        }
+        return _conv_row(row)
+
+    def get_last_for_cwd(self, cwd: str, channel: str) -> dict | None:
+        """Return the most recently updated conversation last used in ``cwd``
+        through ``channel``, or ``None`` if there is none.
+
+        Matching ``last_channel`` (not the creating channel) keeps a
+        conversation another channel is using now out, while one created
+        elsewhere and then continued here still counts.
+        """
+        with _fk_conn(self.db_path) as conn:
+            row = conn.execute(
+                f"{_SELECT_CONV} WHERE cwd=? AND last_channel=? "
+                "ORDER BY updated_at DESC, id DESC LIMIT 1",
+                (cwd, channel),
+            ).fetchone()
+        return _conv_row(row)
 
     def list(self, channel: str | None = None) -> list[dict]:
         """List conversations, most recently updated first, with their message counts.
@@ -208,7 +262,7 @@ class ConversationStore:
         with _fk_conn(self.db_path) as conn:
             where, params = ("WHERE c.channel=?", (channel,)) if channel else ("", ())
             q = f"""SELECT c.id, c.name, c.parent_id, c.created_at, c.updated_at,
-                COUNT(m.id) AS message_count, c.channel
+                COUNT(m.id) AS message_count, c.channel, c.cwd, c.last_channel
                 FROM conversations c
                 LEFT JOIN messages m ON m.conversation_id = c.id
                 {where}
@@ -224,6 +278,8 @@ class ConversationStore:
                 "updated_at": r[4],
                 "message_count": r[5],
                 "channel": r[6],
+                "cwd": r[7],
+                "last_channel": r[8],
             }
             for r in rows
         ]
@@ -248,13 +304,24 @@ class ConversationStore:
                 (clean, now, conversation_id),
             )
 
-    def touch(self, conversation_id: int) -> None:
-        """Set the conversation's ``updated_at`` to now (moves it to the top of lists)."""
+    def touch(
+        self,
+        conversation_id: int,
+        *,
+        cwd: str | None = None,
+        channel: str | None = None,
+    ) -> None:
+        """Set the conversation's ``updated_at`` to now (moves it to the top of lists).
+
+        A given ``cwd`` or ``channel`` is recorded as the working directory or
+        the channel that last used it; ``None`` keeps the stored value.
+        """
         now = datetime.now().isoformat()
         with _fk_conn(self.db_path) as conn:
             conn.execute(
-                "UPDATE conversations SET updated_at=? WHERE id=?",
-                (now, conversation_id),
+                "UPDATE conversations SET updated_at=?, cwd=COALESCE(?, cwd), "
+                "last_channel=COALESCE(?, last_channel) WHERE id=?",
+                (now, cwd, channel, conversation_id),
             )
 
     @staticmethod
@@ -296,14 +363,16 @@ class ConversationStore:
         now = datetime.now().isoformat()
         with _fk_conn(self.db_path) as conn:
             new_id = conn.execute(
-                "INSERT INTO conversations (name, channel, parent_id, created_at, updated_at) "
-                "VALUES (?,?,?,?,?)",
+                "INSERT INTO conversations (name, channel, parent_id, created_at, "
+                "updated_at, cwd, last_channel) VALUES (?,?,?,?,?,?,?)",
                 (
                     self._fork_name(conn, conv["name"]),
                     channel,
                     conversation_id,
                     now,
                     now,
+                    conv["cwd"],
+                    channel,
                 ),
             ).lastrowid
             rows = conn.execute(

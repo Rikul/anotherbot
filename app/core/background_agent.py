@@ -17,7 +17,7 @@ from .agent import (
     get_default_sys_prompt,
 )
 from ..infra.message_history import MessageHistory
-from ..infra.conversations import ConversationStore
+from ..infra.conversations import ConversationStore, current_dir
 from . import runtime
 from ..channels.commands import BotCommand, answered_elsewhere, build_command_registry
 from ..tools.todo import init_task_todos
@@ -66,7 +66,7 @@ class BackgroundAgent(ChatAgent):
 
         conv = self.store.get_last(self.channel_str)
         if conv is None:
-            cid = self.store.create(self.channel_str)
+            cid = self.store.create(self.channel_str, cwd=current_dir())
             conv = self.store.get(cid)
 
         self.conversation_id: int = conv["id"]

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 from .. import config
 from .client import Client
 from ..infra.app_logging import log
+from ..infra.conversations import current_dir
 from ..infra.memory_store import MAX_CORE_MEMORIES, MemoryStore, format_memory
 from ..infra.skills import skills_prompt_section
 from ..infra.tracer import Tracer, redact
@@ -971,7 +972,9 @@ class ChatAgent(Agent):  # pylint: disable=abstract-method  # a base class
             turn_start=turn_start,
             started_at=started_at,
         )
-        self.store.touch(self.conversation_id)
+        self.store.touch(
+            self.conversation_id, cwd=current_dir(), channel=self.channel_str
+        )
         return message_id, saved
 
     def _store_unfinished_turn(self, user_content: str, reply: str, **turn) -> None:
