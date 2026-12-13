@@ -120,7 +120,7 @@ def web_channel_agent() -> tuple[
 
 
 def _write_pid_file() -> None:
-    """Record this process's PID so restart.sh can signal it."""
+    """Record this process's PID so it can be sent SIGHUP to restart."""
     try:
         (config.PROJECT_HOME / "background.pid").write_text(f"{os.getpid()}\n")
     except OSError as e:

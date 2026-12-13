@@ -101,12 +101,37 @@ def test_exec_restart_ignores_sighup_across_exec():
 def test_sync_dependencies_mirrors_the_image_build():
     with (
         patch("app.infra.restart.shutil.which", return_value="/usr/bin/uv"),
+        patch("app.infra.restart._uses_project_venv", return_value=True),
         patch("app.infra.restart.subprocess.run") as run,
     ):
         run.return_value.returncode = 0
         restart._sync_dependencies()
     args = run.call_args[0][0]
+    assert args[1] == "sync"
     assert {"--frozen", "--no-dev", "--inexact"} <= set(args)
+
+
+def test_sync_dependencies_installs_into_a_tool_venv():
+    # `uv tool install -e .`: the running interpreter isn't the checkout's .venv
+    with (
+        patch("app.infra.restart.shutil.which", return_value="/usr/bin/uv"),
+        patch("app.infra.restart._uses_project_venv", return_value=False),
+        patch("app.infra.restart.subprocess.run") as run,
+    ):
+        run.return_value.returncode = 0
+        restart._sync_dependencies()
+    args = run.call_args[0][0]
+    assert args[1:3] == ["pip", "install"]
+    assert args[args.index("--python") + 1] == sys.executable
+    assert args[-2:] == ["-e", str(restart.PROJECT_DIR)]
+
+
+def test_uses_project_venv_matches_checkout_venv():
+    venv = restart.PROJECT_DIR / ".venv"
+    with patch("app.infra.restart.sys.prefix", str(venv)):
+        assert restart._uses_project_venv()
+    with patch("app.infra.restart.sys.prefix", "/somewhere/else"):
+        assert not restart._uses_project_venv()
 
 
 def test_exec_restart_reexecs_same_command_from_start_dir():

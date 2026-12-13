@@ -1,7 +1,7 @@
 """In-place restart of the background server.
 
-A restart is requested by the ``/restart`` command or by ``SIGHUP`` (which
-``restart.sh`` sends). ``start_server()`` then waits for running agent turns
+A restart is requested by the ``/restart`` command or by ``SIGHUP`` (e.g.
+``kill -HUP "$(cat "$ANOTHERBOT_HOME/background.pid")"``). ``start_server()`` then waits for running agent turns
 to finish, lets queued replies go out, and returns; ``app.main`` re-executes
 the same command line in the same process (``os.execv``). Keeping the PID
 matters: killing the main process and starting a new one fails in Docker
@@ -23,10 +23,11 @@ from pathlib import Path
 
 from .app_logging import log
 
-# Repo root (holds pyproject.toml); `uv sync` runs against it before re-exec.
+# Repo root (holds pyproject.toml) when run from a checkout or an editable
+# install; dependencies are installed from it before re-exec.
 PROJECT_DIR = Path(__file__).resolve().parents[2]
-# start_server() chdirs into the workspace; run.sh may have set a relative
-# PYTHONPATH, so the new process must start from the original directory.
+# start_server() chdirs into the workspace; the command line may hold paths
+# relative to the original directory, so the new process starts from there.
 START_CWD = os.getcwd()
 
 
@@ -117,34 +118,55 @@ def install_sighup_handler(loop: asyncio.AbstractEventLoop):
         return None
 
 
+def _uses_project_venv() -> bool:
+    """True when running in the checkout's own ``.venv`` (``uv run``, Docker)."""
+    try:
+        return Path(sys.prefix).resolve() == (PROJECT_DIR / ".venv").resolve()
+    except OSError:
+        return False
+
+
+def _sync_command(uv: str) -> list[str]:
+    if _uses_project_venv():
+        # Mirror the image build (--no-dev --frozen); --inexact keeps
+        # anything else already installed, e.g. dev tools in a checkout.
+        return [
+            uv,
+            "sync",
+            "--frozen",
+            "--no-dev",
+            "--inexact",
+            "--project",
+            str(PROJECT_DIR),
+        ]
+    # Another environment, e.g. `uv tool install -e .`: `uv sync` would update
+    # the checkout's .venv, not this one, so reinstall into the running one.
+    return [uv, "pip", "install", "--python", sys.executable, "-e", str(PROJECT_DIR)]
+
+
 def _sync_dependencies() -> None:
-    """Install dependencies the new code may need, as ``uv run`` does on startup."""
+    """Install dependencies the new code may need, as ``uv run`` does on startup.
+
+    Skipped for a non-editable install (no checkout to install from).
+    """
     uv = shutil.which("uv")
     if not uv or not (PROJECT_DIR / "pyproject.toml").exists():
         return
     try:
         result = subprocess.run(
-            # Mirror the image build (--no-dev --frozen); --inexact keeps
-            # anything else already installed, e.g. dev tools in a checkout.
-            [
-                uv,
-                "sync",
-                "--frozen",
-                "--no-dev",
-                "--inexact",
-                "--project",
-                str(PROJECT_DIR),
-            ],
+            _sync_command(uv),
             capture_output=True,
             text=True,
             check=False,
             timeout=300,
         )
     except Exception as e:  # pylint: disable=broad-exception-caught  # restart anyway
-        log.warning("uv sync failed before restart: %s", e)
+        log.warning("Installing dependencies failed before restart: %s", e)
         return
     if result.returncode != 0:
-        log.warning("uv sync failed before restart: %s", result.stderr.strip())
+        log.warning(
+            "Installing dependencies failed before restart: %s", result.stderr.strip()
+        )
 
 
 def exec_restart() -> None:

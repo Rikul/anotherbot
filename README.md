@@ -47,15 +47,17 @@ A Python-based AI agent that can execute prompts, interact with the filesystem, 
 **Without Docker** (needs Python 3.12+ and `uv`): after steps 1–2, run
 
 ```bash
-uv sync
-./run.sh                     # interactive terminal UI
-./run.sh -p "your prompt"    # one prompt, plain output, then exit
-./run.sh background          # Telegram / Discord / web UI server
+uv tool install -e .           # installs the `anotherbot` command (editable: tracks this checkout)
+anotherbot                     # interactive terminal UI
+anotherbot -p "your prompt"    # one prompt, plain output, then exit
+anotherbot background          # Telegram / Discord / web UI server
 ```
+
+`-e` keeps the command pointing at this checkout, so a `git pull` takes effect on the next run (rerun `uv tool install -e .` after a dependency change, or let `/restart` do it, below). Without installing, `uv run anotherbot …` from the checkout does the same. `.env` is read from the checkout root and from `$ANOTHERBOT_HOME/.env`, wherever you run the command.
 
 `background` needs at least one channel: set `WEBSOCKET_HOST=127.0.0.1` in `.env` for the web UI at `http://localhost:8765/`, and/or a Telegram or Discord token.
 
-To load new code (e.g. after a `git pull`) without stopping the bot, send `/restart` from any channel or run `./restart.sh` (the bot can run it itself). Either one lets running turns and scheduled tasks finish (new messages get a "send that again" reply meanwhile), then the process re-executes itself in place with the same PID — so it also works in Docker and under process supervisors — after running `uv sync` for any new dependencies. `restart.sh` returns immediately and logs to `$ANOTHERBOT_HOME/restart.log`; it starts the bot if none is running, and stops and restarts a bot from before this feature.
+To load new code (e.g. after a `git pull`) without stopping the bot, send `/restart` from any channel or send the process `SIGHUP` (`kill -HUP "$(cat ~/.anotherbot/background.pid)"`; the bot can do this itself). Either one lets running turns and scheduled tasks finish (new messages get a "send that again" reply meanwhile), then the process re-executes itself in place with the same PID — so it also works in Docker and under process supervisors — after installing any new dependencies (`uv sync` in the checkout's `.venv`, `uv pip install -e` into a `uv tool` install).
 
 ## Configuration
 
@@ -92,8 +94,8 @@ Message history and conversations are stored in `$ANOTHERBOT_HOME/app.db` (SQLit
 ## Usage
 
 ```bash
-./run.sh [options]                # CLI agent: interactive terminal UI, or one prompt with -p
-./run.sh [options] background     # Telegram / Discord / web UI server
+anotherbot [options]              # CLI agent: interactive terminal UI, or one prompt with -p
+anotherbot [options] background   # Telegram / Discord / web UI server
 
 # Options
 -p, --prompt          Run this prompt once, print the reply as plain text and exit
@@ -105,27 +107,27 @@ Message history and conversations are stored in `$ANOTHERBOT_HOME/app.db` (SQLit
 --tracedir DIR        Trace output directory (default: $ANOTHERBOT_HOME/trace)
 ```
 
-There is no `cli` subcommand: running without a command starts the CLI agent. `-p`, `-y` and `-i` apply to the CLI agent only and are rejected with `background`; `-q`, `--trace` and `--tracedir` work with both. Options go before `background` (e.g. `./run.sh -q background`).
+There is no `cli` subcommand: running without a command starts the CLI agent. `-p`, `-y` and `-i` apply to the CLI agent only and are rejected with `background`; `-q`, `--trace` and `--tracedir` work with both. Options go before `background` (e.g. `anotherbot -q background`).
 
 ### Examples
 
 ```bash
 # Interactive terminal UI
-./run.sh
+anotherbot
 
 # Terminal UI with tools auto-approved (toggle later with Shift+Tab or /yolo)
-./run.sh -y
+anotherbot -y
 
 # Single-shot, auto-approved
-./run.sh -p "Create a hello world script" -y
+anotherbot -p "Create a hello world script" -y
 
 # Quiet, auto-approved (only the agent's output on the console)
-./run.sh -p "Summarize this repo" -y -q
+anotherbot -p "Summarize this repo" -y -q
 ```
 
 ### Terminal UI
 
-`./run.sh` in a terminal opens a full-screen TUI: it takes over the whole terminal window (the terminal's alternate screen), not the OS window. The conversation so far fills the screen (scrollable), the input box sits at the bottom between two rules, and a status bar sits under it. While a turn runs, a spinner line shows the elapsed time and the running tool, and you can already type your next message: Enter queues it for after the turn. On exit the terminal's previous contents come back. Each directory has its own conversation: the CLI resumes the conversation last used from the CLI in the current directory (switching with `/load` and sending a message there moves that conversation to this directory), and in a directory it hasn't been used in it opens your most recent CLI conversation, as before. When input or output is not a terminal it falls back to a plain line-by-line REPL, and `-p` always prints plain text.
+`anotherbot` in a terminal opens a full-screen TUI: it takes over the whole terminal window (the terminal's alternate screen), not the OS window. The conversation so far fills the screen (scrollable), the input box sits at the bottom between two rules, and a status bar sits under it. While a turn runs, a spinner line shows the elapsed time and the running tool, and you can already type your next message: Enter queues it for after the turn. On exit the terminal's previous contents come back. Each directory has its own conversation: the CLI resumes the conversation last used from the CLI in the current directory (switching with `/load` and sending a message there moves that conversation to this directory), and in a directory it hasn't been used in it opens your most recent CLI conversation, as before. When input or output is not a terminal it falls back to a plain line-by-line REPL, and `-p` always prints plain text.
 
 | Key / input | Action |
 |---|---|
@@ -155,7 +157,7 @@ The background agent can serve a browser-based chat UI on the same port as the W
 
 ```bash
 # Start the background server with the web channel enabled
-WEBSOCKET_HOST=127.0.0.1 WEBSOCKET_PORT=8765 LLM_API_KEY=... ./run.sh background
+WEBSOCKET_HOST=127.0.0.1 WEBSOCKET_PORT=8765 LLM_API_KEY=... anotherbot background
 ```
 
 Then open `http://localhost:8765/` in a browser.
@@ -190,7 +192,7 @@ DISCORD_ALLOW_FROM=                  # comma-separated user IDs; empty = allow a
 ```
 
 ```bash
-./run.sh background
+anotherbot background
 ```
 
 Each channel gets its own message queue and agent. Scheduled task results are delivered to the channel the task was created from; if no context is available, the Discord bot owner is DM'd.

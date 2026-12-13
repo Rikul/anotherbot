@@ -9,18 +9,22 @@ This is a Python-based AI agent ("anotherbot") that uses an OpenAI-compatible AP
 ## Running & Development
 
 ```bash
+# Install the `anotherbot` command (editable, follows this checkout).
+# Or use `uv run anotherbot …` from the checkout without installing.
+uv tool install -e .
+
 # Run the CLI agent (interactive terminal UI; plain REPL when not a TTY).
 # There is no "cli" subcommand: no command means the CLI agent.
-./run.sh
+anotherbot
 
 # Run a single prompt and exit (-p always exits after the response)
-./run.sh -p "your prompt here"
+anotherbot -p "your prompt here"
 
 # Run with auto-approve (no permission prompts)
-./run.sh -p "your prompt" -y
+anotherbot -p "your prompt" -y
 
 # Quiet mode: no log messages on the console (still written to the log file)
-./run.sh -p "your prompt" -y -q
+anotherbot -p "your prompt" -y -q
 
 # Run tests
 uv run pytest
@@ -35,7 +39,7 @@ uv run pytest tests/test_agent.py::test_agent_loop_adds_user_message
 uv run pytest tests/integration/
 ```
 
-The project uses `uv` for dependency management. No compile step is needed.
+The project uses `uv` for dependency management. `pyproject.toml` builds the `app` package with hatchling (data files such as `sys_instructions.md`, `frontend/` and `skills/` are included) and defines the `anotherbot` console script → `app.main:run`. No compile step is needed.
 
 ## Configuration
 
@@ -83,7 +87,7 @@ Tool calls within a single LLM turn are dispatched in parallel via `asyncio.gath
 
 ### Command Line
 
-`parse_args()` (`app/main.py`) puts every option on the top-level parser; the only subcommand is `background`. With no command, `args.command` is set to `"cli"` and `main()` calls `run_cli()`. `-p`, `-y` and `-i` with `background` are a parser error; `-q`, `--trace` and `--tracedir` apply to both. `max_iterations` falls back to `MAX_ITERATIONS` when `-i` isn't given. `Dockerfile` and `restart.sh` run `run.sh background`.
+`parse_args()` (`app/main.py`) puts every option on the top-level parser; the only subcommand is `background`. With no command, `args.command` is set to `"cli"` and `main()` calls `run_cli()`. `-p`, `-y` and `-i` with `background` are a parser error; `-q`, `--trace` and `--tracedir` apply to both. `max_iterations` falls back to `MAX_ITERATIONS` when `-i` isn't given. `run()` is the console-script entry point (`asyncio.Runner`, then `restart.exec_restart()` if a restart was requested). The `Dockerfile` installs the project into `/app/.venv` and runs `anotherbot background`.
 
 ### Terminal UI
 
@@ -145,9 +149,9 @@ On startup, `load_system_context()` (`app/infra/startup.py`) loads `app/core/sys
 
 ### Restart
 
-`/restart` (a `BackgroundAgent` command) and `SIGHUP` (sent by `restart.sh`) call `restart.request_restart()` (`app/infra/restart.py`). The SIGHUP handler is a plain `signal.signal` handler (`install_sighup_handler()`, not `loop.add_signal_handler`, which reverts to the fatal default when the loop closes) and stays installed through shutdown; `exec_restart()` sets SIGHUP to `SIG_IGN` before `execv` so no second HUP can kill the bot mid-restart. While a restart is pending nothing new starts: `process_incoming()` answers non-command messages with "Restarting, please send that again…" and `ScheduledTasks.run()` skips due tasks. `start_server()` waits (up to 300 s) for running turns — `process_incoming()` wraps each `agent_loop()` and `ScheduledTasks.run_task()` wraps each run in `restart.turn()` — and for every `MessageQueue` to be `outgoing_idle()` (queue empty and no delivery in flight), then cancels the channel tasks (waiting on each one, so uvicorn closes WebSockets with 1012) and returns. A scheduled run cancelled anyway is recorded as `cancelled` and keeps its slot. After the asyncio runner closes, `app/main.py` calls `restart.exec_restart()`: `uv sync --frozen --no-dev --inexact` (mirrors the image build), chdir back to the start directory, `os.execv(sys.orig_argv)`. The PID stays the same on purpose: killing the main process breaks Docker (PID 1) and supervisors that kill the process group, taking the restart script with it.
+`/restart` (a `BackgroundAgent` command) and `SIGHUP` (`kill -HUP` on the PID in `background.pid`; `sys_instructions.md` tells the bot how) call `restart.request_restart()` (`app/infra/restart.py`). The SIGHUP handler is a plain `signal.signal` handler (`install_sighup_handler()`, not `loop.add_signal_handler`, which reverts to the fatal default when the loop closes) and stays installed through shutdown; `exec_restart()` sets SIGHUP to `SIG_IGN` before `execv` so no second HUP can kill the bot mid-restart. While a restart is pending nothing new starts: `process_incoming()` answers non-command messages with "Restarting, please send that again…" and `ScheduledTasks.run()` skips due tasks. `start_server()` waits (up to 300 s) for running turns — `process_incoming()` wraps each `agent_loop()` and `ScheduledTasks.run_task()` wraps each run in `restart.turn()` — and for every `MessageQueue` to be `outgoing_idle()` (queue empty and no delivery in flight), then cancels the channel tasks (waiting on each one, so uvicorn closes WebSockets with 1012) and returns. A scheduled run cancelled anyway is recorded as `cancelled` and keeps its slot. After the asyncio runner closes, `app/main.py` calls `restart.exec_restart()`: install dependencies from the checkout (`PROJECT_DIR`, skipped when it has no `pyproject.toml`, i.e. a non-editable install) — `uv sync --frozen --no-dev --inexact` (mirrors the image build) when running in the checkout's `.venv` (`_uses_project_venv`), else `uv pip install --python <sys.executable> -e PROJECT_DIR` (e.g. `uv tool install -e .`) — then chdir back to the start directory, `os.execv(sys.orig_argv)`. The PID stays the same on purpose: killing the main process breaks Docker (PID 1) and supervisors that kill the process group, taking the restart script with it.
 
-`start_server()` writes the Python PID to `$ANOTHERBOT_HOME/background.pid` on every start. `restart.sh` detaches (`setsid nohup`, log in `$ANOTHERBOT_HOME/restart.log`), sends SIGHUP to that PID, then waits for the PID file's mtime to change (restarted) or the PID to exit (then it starts a new bot). If there is no valid PID file, it treats the bot as a pre-restart build: it finds it via `/proc` (the Docker image has no `ps`/`pgrep`), matching only a Python `app.main … background` process whose cwd is this data dir's `workspace`, stops it with SIGTERM and starts a new one.
+`start_server()` writes the Python PID to `$ANOTHERBOT_HOME/background.pid` on every start, so the bot (or a user) can send it SIGHUP.
 
 ### Message Queue
 

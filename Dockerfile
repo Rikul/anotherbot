@@ -19,11 +19,14 @@ WORKDIR /app
 # .python-version pins the interpreter uv downloads (Debian's python3 is too
 # old for requires-python); without it uv picks the newest CPython, which may
 # lack prebuilt wheels (e.g. httptools) and need a C compiler.
+# Dependencies first (cached layer), then the app itself, which installs the
+# `anotherbot` command into /app/.venv/bin.
 COPY pyproject.toml uv.lock .python-version ./
-RUN uv sync --no-dev --frozen
+RUN uv sync --no-dev --frozen --no-install-project
 
 COPY app/ ./app/
-COPY run.sh restart.sh ./
+RUN uv sync --no-dev --frozen
+ENV PATH="/app/.venv/bin:$PATH"
 
 # Data dir for SQLite DB, workspace, logs, mcp_servers.json and an optional .env
 ENV ANOTHERBOT_HOME=/data
@@ -53,4 +56,4 @@ ENV WEBSOCKET_PORT=8765
 
 EXPOSE 8765
 
-CMD ["bash", "run.sh", "background"]
+CMD ["anotherbot", "background"]

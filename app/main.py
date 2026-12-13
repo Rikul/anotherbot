@@ -1,4 +1,4 @@
-"""Entry point: ``python -m app.main {cli,background}``."""
+"""Entry point: the ``anotherbot`` command (``anotherbot [background]``)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from .infra import restart
 
 def parse_args():
     """Parse the command line; ``max_iterations`` defaults to the configured value."""
-    parser = argparse.ArgumentParser(prog="app")
+    parser = argparse.ArgumentParser(prog="anotherbot")
     parser.add_argument(
         "--trace", action="store_true", default=False, help="Enable LLM call tracing"
     )
@@ -127,7 +127,8 @@ async def main():
         await mcp.mcp_manager.shutdown()
 
 
-if __name__ == "__main__":
+def run():
+    """Console-script entry point (``anotherbot``); also ``python -m app.main``."""
     # asyncio.Runner (Python 3.11+) gives better Ctrl+C handling than asyncio.run
     try:
         with asyncio.Runner() as runner:
@@ -140,3 +141,7 @@ if __name__ == "__main__":
     except Exception:  # pylint: disable=broad-exception-caught  # top-level: log and exit non-zero
         log.exception("Application failed")
         os._exit(1)
+
+
+if __name__ == "__main__":
+    run()
