@@ -22,9 +22,9 @@ def secured_bot(bot_unstarted):
 
 def log_in(page, bot) -> ChatPage:
     page.goto(bot.url)
-    LoginPage(page).log_in(PASSWORD)
     chat = ChatPage(page, bot)
-    chat.wait_connected()
+    with chat.loading():
+        LoginPage(page).log_in(PASSWORD)
     return chat
 
 
@@ -42,11 +42,11 @@ def test_the_ui_needs_a_login(page, secured_bot):
     expect(page).to_have_url(f"{secured_bot.url}/login")
     expect(login.submit).to_be_enabled()  # ready to try again
 
-    login.log_in(PASSWORD)
+    chat = ChatPage(page, secured_bot)
+    with chat.loading():
+        login.log_in(PASSWORD)
 
     expect(page).to_have_url(f"{secured_bot.url}/")
-    chat = ChatPage(page, secured_bot)
-    chat.wait_connected()
     expect(chat.logout_button).to_be_visible()
 
 
@@ -56,12 +56,11 @@ def test_the_session_lasts_until_logout(page, secured_bot, fake_llm):
     chat.send("hello")
     expect(chat.ai_messages).to_have_text(["hi there"])
 
-    page.reload()
-    chat.wait_connected()
+    chat.reload()
     expect(chat.ai_messages).to_have_text(["hi there"])
-    page.goto(f"{secured_bot.url}/login")  # already logged in: back to the chat
+    with chat.loading():
+        page.goto(f"{secured_bot.url}/login")  # already logged in: back to the chat
     expect(page).to_have_url(f"{secured_bot.url}/")
-    chat.wait_connected()
 
     chat.logout_button.click()
 

@@ -54,8 +54,7 @@ def test_raw_mode_shows_the_source_and_is_remembered(chat, fake_llm):
     fake_llm.reply("_second_")
     chat.send("again")
     expect(chat.ai_messages.last).to_have_text("_second_")
-    chat.page.reload()
-    chat.wait_connected()
+    chat.reload()
     expect(chat.ai_messages).to_have_text(["**bold** reply", "_second_"])
     expect(chat.raw_button).to_have_attribute("aria-pressed", "true")
 
@@ -160,8 +159,7 @@ def test_theme_toggle_is_remembered(chat):
     chat.theme_button.click()
 
     expect(html).to_have_attribute("data-theme", "light")
-    chat.page.reload()
-    chat.wait_connected()
+    chat.reload()
     expect(html).to_have_attribute("data-theme", "light")
     chat.theme_button.click()
     expect(html).to_have_attribute("data-theme", "dark")

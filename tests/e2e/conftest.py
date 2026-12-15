@@ -249,7 +249,8 @@ class BotServer:
         if not self.started:
             self.proc.stdin.close()  # EOF: exits without starting
         else:
-            os.killpg(self.proc.pid, signal.SIGTERM)
+            with contextlib.suppress(ProcessLookupError):  # exited meanwhile
+                os.killpg(self.proc.pid, signal.SIGTERM)
         if wait:
             _reap(self.proc)
         else:
@@ -339,9 +340,29 @@ class ChatPage:
         self.logout_button = page.get_by_role("button", name="Log out")
 
     def open(self) -> ChatPage:
-        self.page.goto(self.bot.url)
-        self.wait_connected()
+        with self.loading():
+            self.page.goto(self.bot.url)
         return self
+
+    def reload(self) -> None:
+        with self.loading():
+            self.page.reload()
+
+    @contextlib.contextmanager
+    def loading(self):
+        """Wrap whatever loads the UI (goto, reload, logging in) and wait until
+        it is ready: connected, with the history and the command list (for
+        autocomplete) fetched and applied, so a test can't send into a
+        half-loaded chat or type "/" before the commands are known."""
+        with (
+            self.page.expect_response(lambda r: "/api/commands" in r.url) as commands,
+            self.page.expect_response(lambda r: "/api/messages?" in r.url) as history,
+        ):
+            yield
+        commands.value.finished()
+        history.value.finished()
+        self.wait_connected()
+        self.next_frames()  # the page has applied what it fetched
 
     def wait_connected(self) -> None:
         # The status dot reads "connected" (or "thinking" mid-turn) once the
@@ -356,6 +377,24 @@ class ChatPage:
         self.page.evaluate(
             "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
         )
+
+    def record_stop_button(self) -> None:
+        """Start recording the Stop button's states, as "label|disabled|hidden".
+
+        Its "Stopping…" state can last less time than an assertion takes to
+        look, so the page records every change for ``stop_button_states()``.
+        """
+        self.stop_button.evaluate(
+            """b => {
+                window.__stopStates = [];
+                new MutationObserver(() => window.__stopStates.push(
+                    `${b.getAttribute('aria-label')}|${b.disabled}|${b.hidden}`
+                )).observe(b, { attributes: true });
+            }"""
+        )
+
+    def stop_button_states(self) -> list[str]:
+        return self.page.evaluate("window.__stopStates")
 
     def send(self, text: str) -> None:
         self.input.fill(text)

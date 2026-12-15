@@ -49,8 +49,7 @@ def test_clicking_a_conversation_loads_it(bot_unstarted, open_chat, fake_llm):
     chat.send("q-alpha-2")
     expect(chat.ai_messages).to_have_text(["a-alpha", "a-alpha-2"])
 
-    chat.page.reload()
-    chat.wait_connected()
+    chat.reload()
     expect(chat.active_conversation).to_contain_text("Alpha")
     expect(chat.user_messages).to_have_text(["q-alpha", "q-alpha-2"])
 
@@ -182,8 +181,7 @@ def test_rename_saves_on_enter_and_blur_and_cancels_on_escape(bot_unstarted, ope
     chat.input.click()  # focus leaves the box
     expect(chat.conversation("Beta blurred")).to_have_count(1)
 
-    chat.page.reload()
-    chat.wait_connected()
+    chat.reload()
     # Both renames persisted. Not their order: under load the list has come
     # back as Alpha, Beta (Beta was renamed last) about once in 10 full runs,
     # cause unknown; this test is about persistence.
@@ -246,6 +244,7 @@ def test_fork_copies_the_conversation_and_switches_to_the_copy(
     fake_llm.reply("fork reply")
     chat.send("fork question")
     expect(chat.ai_messages.last).to_have_text("fork reply")
+    chat.expect_idle()  # switching unlocks when the turn ends, after its reply
 
     chat.conversation("Alpha").click()  # the source is unchanged
     expect(chat.user_messages).to_have_text(["q-alpha"])
@@ -309,8 +308,7 @@ def test_deleting_the_active_conversation_switches_to_the_next(
     expect(chat.conversation("Beta")).to_have_count(0)
     expect(chat.active_conversation).to_contain_text("Alpha")
 
-    chat.page.reload()
-    chat.wait_connected()
+    chat.reload()
     expect(chat.active_conversation).to_contain_text("Alpha")
     expect(chat.user_messages).to_have_text(["q-alpha"])
 

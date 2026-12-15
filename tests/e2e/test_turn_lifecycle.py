@@ -63,11 +63,15 @@ def test_stop_button_cancels_the_turn(chat, fake_llm):
     step.wait_started()
     chat.expect_working()
 
+    chat.record_stop_button()
+
     chat.stop_button.click()
 
-    expect(chat.stop_button).to_have_accessible_name("Stopping…")
-    expect(chat.stop_button).to_be_disabled()
     chat.expect_idle()
+    # It read "Stopping…" and couldn't be clicked again until the turn ended.
+    states = chat.stop_button_states()
+    assert "Stopping…|true|false" in states, states
+    assert states[-1].endswith("|true"), states  # then hidden
     expect(chat.system_messages.last).to_have_text("Stopped.")
     expect(chat.ai_messages).to_have_count(0)
     expect(chat.trajectory_buttons()).to_have_count(0)
@@ -158,8 +162,7 @@ def test_reload_mid_turn_catches_up(chat, fake_llm):
     chat.send("hi")
     step.wait_started()
 
-    chat.page.reload()
-    chat.wait_connected()
+    chat.reload()
 
     chat.expect_working()
     expect(chat.user_messages).to_have_text(["hi"])
@@ -176,8 +179,7 @@ def test_reload_after_the_turn_shows_it_once(chat, fake_llm):
     expect(chat.ai_messages).to_have_text(["Hello there"])
     chat.expect_idle()
 
-    chat.page.reload()
-    chat.wait_connected()
+    chat.reload()
 
     expect(chat.user_messages).to_have_text(["hi"])
     expect(chat.ai_messages).to_have_text(["Hello there"])

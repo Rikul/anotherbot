@@ -60,8 +60,7 @@ def test_sending_an_image(chat, fake_llm):
     ] == "data:image/png;base64," + base64.b64encode(PNG).decode("ascii")
 
     # The history has the same marker, so a reload shows the same thumbnail.
-    chat.page.reload()
-    chat.wait_connected()
+    chat.reload()
     expect(chat.thumbnails).to_have_count(1)
     expect(chat.thumbnails.first.locator("img")).to_have_js_property("naturalWidth", 1)
 
