@@ -86,18 +86,33 @@ def test_frames_held_during_loading_land_below_the_history(
 
 
 def test_a_turn_started_while_loading_reloads_the_history_first(
-    bot_unstarted, open_chat, fake_socket
+    bot_unstarted, open_chat, fake_socket, page
 ):
     # A busy frame that isn't the replay (no "replay") means a turn started
-    # after the tab asked for the history, which may lack its message: the
-    # tab loads the history again, and the frames after it wait for that.
-    conv = bot_unstarted.seed_conversation("Main", [("user", "q")])
+    # after the tab asked for the history, so that history lacks the turn's
+    # message: the tab loads it again, and the frames after it wait for that.
+    conv = bot_unstarted.seed_conversation(
+        "Main", [("user", "q-old"), ("assistant", "a-old"), ("user", "q-new")]
+    )
     fake_socket.on_connect = [busy(True, conv), line("Step one", conv)]
+    loads = []
+
+    def history_from_before_the_turn(route):
+        response = route.fetch()
+        data = response.json()
+        loads.append(len(data["messages"]))
+        if len(loads) == 1:  # the first load predates the turn's message
+            data["messages"] = data["messages"][:-1]
+        route.fulfill(response=response, json=data)
+
+    page.route("**/api/messages?*", history_from_before_the_turn)
 
     chat = open_chat()
 
-    expect(chat.messages).to_have_text(["q", "Step one"])
+    # The reloaded history brings the turn's message, once, above its frames.
+    expect(chat.messages).to_have_text(["q-old", "a-old", "q-new", "Step one"])
     chat.expect_working()
+    assert len(loads) == 2
 
 
 def test_frames_for_another_conversation_are_left_out(
