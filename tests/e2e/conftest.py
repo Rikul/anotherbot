@@ -1,6 +1,7 @@
 """Browser tests for the web UI (``app/channels/frontend``).
 
-Each test starts the real bot (``python -m app.main background``) in a fresh
+Each test starts the real bot (``python -m app.main -q background``, via
+``bot_launcher.py`` so a spare can be imported ahead of time) in a fresh
 data directory, with only the web channel enabled and the model replaced by
 ``FakeLLM``, then drives the UI in headless Chromium.
 
@@ -14,12 +15,14 @@ markup means one edit here, not one per test.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -33,6 +36,7 @@ from tests.e2e.fake_llm import FakeLLM
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STARTUP_TIMEOUT_SECS = 30
+LAUNCHER = Path(__file__).resolve().parent / "bot_launcher.py"
 
 # Long enough for a slow CI box; a passing assertion returns as soon as it holds.
 expect.set_options(timeout=10_000)
@@ -68,15 +72,89 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+class BotPool:
+    """Bot processes started ahead of time, one spare at a time.
+
+    A spare is ``bot_launcher.py`` with its own data directory: it has done
+    the app's imports (about a second) and waits for the test to say go. It
+    is started while the previous test runs, so a test rarely waits for it.
+    Every test still gets a fresh process and data directory.
+    """
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self._count = 0
+        self._spare: tuple[Path, subprocess.Popen] | None = None
+
+    def take(self) -> tuple[Path, subprocess.Popen]:
+        """A waiting bot (its home and process); starts the next spare."""
+        taken = self._spare or self._spawn()
+        self._spare = self._spawn()
+        return taken
+
+    def close(self) -> None:
+        if self._spare:
+            _home, proc = self._spare
+            self._spare = None
+            proc.stdin.close()  # EOF: exits without starting
+            proc.wait(timeout=10)
+
+    def _spawn(self) -> tuple[Path, subprocess.Popen]:
+        self._count += 1
+        home = self.root / f"bot{self._count}"
+        home.mkdir()
+        env = {k: v for k, v in os.environ.items() if k not in CONFIG_ENV_VARS}
+        # Set every config var, empty ones included: load_dotenv() never
+        # overrides a variable that is set, so the developer's .env (bot
+        # tokens, model, …) can't reach the bot under test.
+        env.update({name: "" for name in CONFIG_ENV_VARS})
+        env.update(
+            ANOTHERBOT_HOME=str(home),
+            LLM_API_KEY="test-key",
+            LLM_MODEL="fake-model",
+            WEBSOCKET_HOST="127.0.0.1",
+            PYTHONPATH=str(REPO_ROOT),
+            PYTHONSAFEPATH="1",
+        )
+        with open(home / "stderr.log", "wb") as stderr:
+            proc = subprocess.Popen(  # pylint: disable=consider-using-with  # stopped by BotServer.stop / close
+                [sys.executable, str(LAUNCHER)],
+                cwd=home,
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=stderr,
+                start_new_session=True,
+                text=True,
+            )
+        return home, proc
+
+
+@pytest.fixture(scope="session")
+def bot_pool(tmp_path_factory):
+    pool = BotPool(tmp_path_factory.mktemp("bots"))
+    yield pool
+    pool.close()
+
+
+def _reap(proc: subprocess.Popen) -> None:
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+
+
 class BotServer:
     """The bot as a subprocess, with its own data directory."""
 
-    def __init__(self, home: Path, llm: FakeLLM) -> None:
+    def __init__(self, home: Path, proc: subprocess.Popen, llm: FakeLLM) -> None:
         self.home = home
+        self.proc = proc
         self.llm = llm
-        self.port = _free_port()
-        self.url = f"http://127.0.0.1:{self.port}"
-        self.proc: subprocess.Popen | None = None
+        self.port: int | None = None
+        self.url = ""
+        self.started = False
 
     @property
     def db_path(self) -> Path:
@@ -90,7 +168,7 @@ class BotServer:
         The bot opens the most recent ``web`` conversation on start, so the
         last one seeded for ``web`` is the active one.
         """
-        assert self.proc is None, "seed before the bot starts"
+        assert not self.started, "seed before the bot starts"
         # Imported here: app.config reads ANOTHERBOT_HOME at import time, and
         # these take the database path explicitly anyway.
         from app.infra.conversations import ConversationStore  # pylint: disable=import-outside-toplevel
@@ -103,74 +181,70 @@ class BotServer:
         return conv_id
 
     def start(self) -> None:
-        if self.proc is not None:
+        """Tell the waiting bot to go, and wait until the web UI answers."""
+        if self.started:
             return
-        env = {k: v for k, v in os.environ.items() if k not in CONFIG_ENV_VARS}
-        # Set every config var, empty ones included: load_dotenv() never
-        # overrides a variable that is set, so the developer's .env (bot
-        # tokens, model, …) can't reach the bot under test.
-        env.update({name: "" for name in CONFIG_ENV_VARS})
-        env.update(
-            ANOTHERBOT_HOME=str(self.home),
-            LLM_API_KEY="test-key",
-            LLM_BASE_URL=self.llm.base_url,
-            LLM_MODEL="fake-model",
-            WEBSOCKET_HOST="127.0.0.1",
-            WEBSOCKET_PORT=str(self.port),
-            PYTHONPATH=str(REPO_ROOT),
-            PYTHONSAFEPATH="1",
-        )
-        self.proc = subprocess.Popen(  # pylint: disable=consider-using-with  # stopped in stop()
-            [sys.executable, "-m", "app.main", "-q", "background"],
-            cwd=self.home,
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
+        self.started = True
+        self.port = _free_port()
+        self.url = f"http://127.0.0.1:{self.port}"
+        go = {"LLM_BASE_URL": self.llm.base_url, "WEBSOCKET_PORT": str(self.port)}
+        try:
+            self.proc.stdin.write(json.dumps(go) + "\n")
+            self.proc.stdin.close()
+        except BrokenPipeError:
+            pass  # it died while waiting: reported below
         deadline = time.monotonic() + STARTUP_TIMEOUT_SECS
         while time.monotonic() < deadline:
             if self.proc.poll() is not None:
-                raise RuntimeError(f"bot exited on startup:\n{self._diagnostics()}")
+                raise RuntimeError(f"bot exited on startup:\n{self.diagnostics()}")
             try:
                 if requests.get(f"{self.url}/api/status", timeout=1).ok:
                     return
             except requests.ConnectionError:
                 pass
-            time.sleep(0.1)
+            time.sleep(0.05)
         self.stop()
         raise RuntimeError(
-            f"bot didn't start in {STARTUP_TIMEOUT_SECS}s:\n{self._diagnostics()}"
+            f"bot didn't start in {STARTUP_TIMEOUT_SECS}s:\n{self.diagnostics()}"
         )
 
-    def stop(self) -> None:
-        if self.proc is None or self.proc.poll() is not None:
-            return
-        os.killpg(self.proc.pid, signal.SIGTERM)
-        try:
-            self.proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            os.killpg(self.proc.pid, signal.SIGKILL)
-            self.proc.wait()
+    def stop(self, wait: bool = True) -> None:
+        """Stop the bot; with ``wait=False`` it is reaped in the background.
 
-    def _diagnostics(self) -> str:
-        stderr = ""
-        if self.proc and self.proc.stderr and self.proc.poll() is not None:
-            stderr = self.proc.stderr.read().decode(errors="replace")[-4000:]
-        log_file = self.home / "logs" / "app.log"
-        log = log_file.read_text(errors="replace")[-4000:] if log_file.exists() else ""
-        return f"--- stderr ---\n{stderr}\n--- app.log ---\n{log}"
+        The next test's bot has its own port and data directory, so it
+        needn't wait the ~0.2 s this one takes to exit.
+        """
+        if self.proc.poll() is not None:
+            return
+        if not self.started:
+            self.proc.stdin.close()  # EOF: exits without starting
+        else:
+            os.killpg(self.proc.pid, signal.SIGTERM)
+        if wait:
+            _reap(self.proc)
+        else:
+            threading.Thread(target=_reap, args=(self.proc,), daemon=True).start()
+
+    def diagnostics(self) -> str:
+        def tail(path: Path) -> str:
+            return path.read_text(errors="replace")[-4000:] if path.exists() else ""
+
+        return (
+            f"--- stderr ---\n{tail(self.home / 'stderr.log')}\n"
+            f"--- app.log ---\n{tail(self.home / 'logs' / 'app.log')}"
+        )
 
 
 @pytest.fixture
-def bot_unstarted(tmp_path, fake_llm, request):
+def bot_unstarted(bot_pool, fake_llm, request):
     """The bot, not started yet: seed conversations, then call ``start()``."""
-    server = BotServer(tmp_path / "home", fake_llm)
-    server.home.mkdir()
+    server = BotServer(*bot_pool.take(), fake_llm)
     yield server
-    server.stop()
-    if getattr(request.node, "rep_call", None) and request.node.rep_call.failed:
-        print(server._diagnostics())  # pylint: disable=protected-access
+    failed = getattr(request.node, "rep_call", None) and request.node.rep_call.failed
+    # After a failure, wait: the logs are printed once the bot has exited.
+    server.stop(wait=bool(failed))
+    if failed:
+        print(server.diagnostics())
 
 
 @pytest.fixture
