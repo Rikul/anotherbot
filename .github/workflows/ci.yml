@@ -21,5 +21,12 @@ jobs:
       - name: Install dependencies
         run: uv sync --group dev
 
+      # For the browser tests in tests/e2e (headless Chromium and its system libraries)
+      - name: Install Playwright Chromium
+        run: uv run playwright install --with-deps chromium
+
       - name: Run tests
         run: uv run pytest
+        env:
+          # fail, rather than skip, the browser tests if Chromium is missing
+          E2E_REQUIRE_BROWSER: "1"

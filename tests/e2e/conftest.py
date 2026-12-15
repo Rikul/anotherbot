@@ -45,11 +45,14 @@ expect.set_options(timeout=10_000)
 
 @pytest.fixture(scope="session")
 def browser(launch_browser):
-    """pytest-playwright's browser, but skip (not fail) when Chromium is missing."""
+    """pytest-playwright's browser; skips when Chromium is missing (unless required)."""
     try:
         b = launch_browser()
     except PlaywrightError as e:
-        if "Executable doesn't exist" in str(e):
+        # CI sets E2E_REQUIRE_BROWSER, so a broken install fails instead of skipping
+        if "Executable doesn't exist" in str(e) and not os.environ.get(
+            "E2E_REQUIRE_BROWSER"
+        ):
             pytest.skip(
                 "Playwright Chromium missing: uv run playwright install chromium"
             )
