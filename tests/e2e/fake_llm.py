@@ -12,8 +12,8 @@ the next scripted step:
     step.release()
 
 Auto-naming requests (sent after a conversation's first turn) are answered
-with a fixed title and don't use a step. A request with no step left fails
-the test: ``FakeLLM.check()`` raises in teardown.
+with a fixed title and don't use a step. A request with no step left, or a
+step no request used, fails the test: ``FakeLLM.check()`` raises in teardown.
 """
 
 from __future__ import annotations
@@ -152,10 +152,17 @@ class FakeLLM:
         self._steps.put(step)
         return step
 
+    def problems(self) -> list[str]:
+        """What went off script: requests that found no step, steps never used."""
+        found = list(self.errors)
+        if unused := self._steps.qsize():
+            found.append(f"{unused} scripted model response(s) never requested")
+        return found
+
     def check(self) -> None:
-        """Raise if a request found no step (the test's script was too short)."""
-        if self.errors:
-            raise AssertionError("; ".join(self.errors))
+        """Raise if the script didn't match the requests (too short or too long)."""
+        if found := self.problems():
+            raise AssertionError("; ".join(found))
 
     # -- serving ------------------------------------------------------------
 

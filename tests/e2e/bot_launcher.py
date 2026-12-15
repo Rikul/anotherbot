@@ -17,16 +17,22 @@ import os
 import runpy
 import sys
 
-# What the bot imports on start, so that the work is done before "go".
-import app.main  # noqa: F401  pylint: disable=unused-import
+# What the bot imports on start, so that the work is done before "go". Not
+# app.main itself: run_module below executes it, and a module imported first
+# would run twice (runpy warns about exactly that).
 import app.bg_server  # noqa: F401  pylint: disable=unused-import
 import app.channels.web_channel  # noqa: F401  pylint: disable=unused-import
+import app.cli.cli  # noqa: F401  pylint: disable=unused-import
+import app.core.mcp_manager  # noqa: F401  pylint: disable=unused-import
 
 line = sys.stdin.readline()
 if not line.strip():
     sys.exit(0)
 os.environ.update(json.loads(line))
 sys.argv = ["app", "-q", "background"]
+# A restart (/restart, SIGHUP) re-execs sys.orig_argv: make that the bot
+# itself, not this launcher (which would wait on a closed stdin and exit).
+sys.orig_argv = [sys.executable, "-m", "app.main", "-q", "background"]
 # app.main's own __main__ block (runner, restart handling); the module body
 # re-runs, but everything it imports is loaded already.
 runpy.run_module("app.main", run_name="__main__", alter_sys=True)

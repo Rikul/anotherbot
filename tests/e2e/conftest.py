@@ -15,6 +15,7 @@ markup means one edit here, not one per test.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -85,6 +86,7 @@ class BotPool:
         self.root = root
         self._count = 0
         self._spare: tuple[Path, subprocess.Popen] | None = None
+        self._procs: list[subprocess.Popen] = []
 
     def take(self) -> tuple[Path, subprocess.Popen]:
         """A waiting bot (its home and process); starts the next spare."""
@@ -93,11 +95,17 @@ class BotPool:
         return taken
 
     def close(self) -> None:
+        """End the spare and make sure every bot started this session is gone.
+
+        Bots stopped after a passing test are reaped by daemon threads, which
+        die with pytest; reaping them all here kills any still shutting down.
+        """
         if self._spare:
             _home, proc = self._spare
             self._spare = None
             proc.stdin.close()  # EOF: exits without starting
-            proc.wait(timeout=10)
+        for proc in self._procs:
+            _reap(proc)
 
     def _spawn(self) -> tuple[Path, subprocess.Popen]:
         self._count += 1
@@ -127,6 +135,7 @@ class BotPool:
                 start_new_session=True,
                 text=True,
             )
+        self._procs.append(proc)
         return home, proc
 
 
@@ -141,7 +150,8 @@ def _reap(proc: subprocess.Popen) -> None:
     try:
         proc.wait(timeout=10)
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(ProcessLookupError):  # exited meanwhile
+            os.killpg(proc.pid, signal.SIGKILL)
         proc.wait()
 
 
@@ -257,7 +267,9 @@ def bot_unstarted(bot_pool, fake_llm, request):
     """The bot, not started yet: seed conversations, then call ``start()``."""
     server = BotServer(*bot_pool.take(), fake_llm)
     yield server
-    failed = getattr(request.node, "rep_call", None) and request.node.rep_call.failed
+    failed = (
+        getattr(request.node, "rep_call", None) and request.node.rep_call.failed
+    ) or fake_llm.problems()  # fake_llm's teardown fails the test after this
     # After a failure, wait: the logs are printed once the bot has exited.
     server.stop(wait=bool(failed))
     if failed:
@@ -335,6 +347,12 @@ class ChatPage:
             re.compile(r"\b(connected|thinking)\b")
         )
         expect(self.conversations.first).to_be_visible()
+
+    def next_frames(self) -> None:
+        """Wait for two animation frames: work the page queued has run."""
+        self.page.evaluate(
+            "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+        )
 
     def send(self, text: str) -> None:
         self.input.fill(text)

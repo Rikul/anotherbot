@@ -164,8 +164,10 @@ def test_paste_with_text_pastes_the_text_not_the_image(chat):
     # e.g. spreadsheet cells, which come with a picture of the selection
     chat.paste_files([("image.png", "image/png")], text="a\tb")
 
-    chat.page.wait_for_timeout(300)
+    # The paste handler runs during the (synchronous) dispatch: no wait needed.
     expect(chat.staged_files).to_have_count(0)
+    chat.paste_files([("image.png", "image/png")])  # the same paste without text
+    expect(chat.staged_files).to_have_count(1)
 
 
 def test_too_large_upload_is_refused(chat):
