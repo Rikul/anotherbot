@@ -509,6 +509,7 @@ class FakeSocket:
     """
 
     def __init__(self, page: Page) -> None:
+        self.page = page
         self.connections = []  # each WebSocketRoute the page opened, newest last
         self.received: list[dict] = []  # frames the page sent
         self.on_connect: list[dict] = []  # sent to every new connection at once
@@ -520,13 +521,27 @@ class FakeSocket:
         for frame in self.on_connect:
             ws.send(json.dumps(frame))
 
+    def wait_for_connection(self, timeout_ms: int = 10_000):
+        """The newest connection, waiting for the page to open one if needed.
+
+        Waits through Playwright, not time.sleep(): with the sync API the
+        route handler only runs while the test is inside a Playwright call.
+        """
+        waited = 0
+        while not self.connections:
+            if waited >= timeout_ms:
+                raise AssertionError("the page never opened its WebSocket")
+            self.page.wait_for_timeout(50)
+            waited += 50
+        return self.connections[-1]
+
     def send(self, frame: dict) -> None:
         """Send ``frame`` to the page on the newest connection."""
-        self.connections[-1].send(json.dumps(frame))
+        self.wait_for_connection().send(json.dumps(frame))
 
     def drop(self) -> None:
         """Close the newest connection, as a restarting server would."""
-        self.connections[-1].close()
+        self.wait_for_connection().close()
 
 
 @pytest.fixture
