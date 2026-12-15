@@ -212,6 +212,20 @@ class ChatPage:
         # A conversation's ⋯ menu (Rename, Fork, Export, Delete), once open.
         self.menu = page.get_by_role("menu")
         self.rename_input = page.get_by_label("Conversation name")
+        # Header controls.
+        self.markdown_button = page.get_by_role("button", name="Markdown", exact=True)
+        self.raw_button = page.get_by_role("button", name="Raw", exact=True)
+        self.theme_button = page.get_by_title("Toggle light/dark")
+        # Attachments: the hidden file picker, the chips of files staged for
+        # the next message, and what sent messages show for them.
+        self.file_input = page.locator("#file-input")
+        self.staged_files = page.locator("#attachments .attach-chip")
+        self.remove_staged_buttons = page.get_by_title("Remove attachment")
+        self.thumbnails = page.locator("#messages").get_by_role(
+            "button", name=re.compile(r"^View ")
+        )
+        self.file_chips = page.locator("#messages .msg-file")
+        self.lightbox = page.get_by_role("dialog")
 
     def open(self) -> ChatPage:
         self.page.goto(self.bot.url)
@@ -251,6 +265,26 @@ class ChatPage:
 
     def menu_item(self, label: str) -> Locator:
         return self.menu.get_by_role("menuitem", name=label, exact=True)
+
+    def paste_files(
+        self, names_and_types: list[tuple[str, str]], text: str = ""
+    ) -> None:
+        """Paste files (and optionally plain text) into the message box.
+
+        A synthetic paste event: headless Chromium has no clipboard with files.
+        """
+        self.input.evaluate(
+            """(el, [files, text]) => {
+                const dt = new DataTransfer();
+                for (const [name, type] of files) {
+                    dt.items.add(new File([new Uint8Array([1, 2, 3])], name, { type }));
+                }
+                if (text) dt.setData('text/plain', text);
+                el.dispatchEvent(new ClipboardEvent('paste', {
+                    clipboardData: dt, bubbles: true, cancelable: true }));
+            }""",
+            [names_and_types, text],
+        )
 
     def trajectory_buttons(self, row: Locator | None = None) -> Locator:
         scope = row if row is not None else self.page.locator("#messages")
