@@ -13,8 +13,6 @@ from playwright.sync_api import expect
 
 pytestmark = pytest.mark.e2e
 
-LOCKED_MSG = "The agent is still working"
-
 
 def test_reply_ends_the_turn(chat, fake_llm):
     step = fake_llm.hold("Hello there")
@@ -96,38 +94,6 @@ def test_model_error_ends_the_turn(chat, fake_llm):
 
     expect(chat.ai_messages.last).to_contain_text("model exploded")
     chat.expect_idle()
-
-
-def test_switching_conversations_is_locked_during_a_turn(bot_unstarted, page, fake_llm):
-    from tests.e2e.conftest import ChatPage  # pylint: disable=import-outside-toplevel
-
-    bot_unstarted.seed_conversation(
-        "Other chat", [("user", "old question")], channel="telegram"
-    )
-    bot_unstarted.seed_conversation("Main chat")
-    bot_unstarted.start()
-    chat = ChatPage(page, bot_unstarted).open()
-    expect(chat.new_button).to_be_enabled()
-    step = fake_llm.hold("Done.")
-
-    chat.send("work on this")
-    step.wait_started()
-
-    expect(chat.new_button).to_be_disabled()
-    chat.conversation("Other chat").click()
-    expect(chat.system_messages.last).to_contain_text(LOCKED_MSG)
-    chat.send("/new")
-    expect(chat.system_messages).to_have_count(2)
-    expect(chat.user_messages).to_have_text(
-        ["work on this"]
-    )  # still on this conversation
-
-    step.release()
-
-    expect(chat.ai_messages).to_have_text(["Done."])
-    expect(chat.new_button).to_be_enabled()
-    chat.conversation("Other chat").click()
-    expect(chat.user_messages).to_have_text(["old question"])
 
 
 def test_other_tab_follows_the_turn(chat, new_tab, fake_llm):

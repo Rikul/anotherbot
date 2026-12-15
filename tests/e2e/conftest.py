@@ -103,6 +103,8 @@ class BotServer:
         return conv_id
 
     def start(self) -> None:
+        if self.proc is not None:
+            return
         env = {k: v for k, v in os.environ.items() if k not in CONFIG_ENV_VARS}
         # Set every config var, empty ones included: load_dotenv() never
         # overrides a variable that is set, so the developer's .env (bot
@@ -204,6 +206,12 @@ class ChatPage:
         self.ai_messages = self.ai_rows.locator(".bubble")
         self.system_messages = page.locator("#messages .msg-row.system .bubble")
         self.conversations = page.locator("#conv-list .conv-item")
+        self.active_conversation = page.locator("#conv-list .conv-item.active")
+        # The empty-chat placeholder ("Ask me anything, …").
+        self.empty_state = page.locator("#empty")
+        # A conversation's ⋯ menu (Rename, Fork, Export, Delete), once open.
+        self.menu = page.get_by_role("menu")
+        self.rename_input = page.get_by_label("Conversation name")
 
     def open(self) -> ChatPage:
         self.page.goto(self.bot.url)
@@ -223,7 +231,26 @@ class ChatPage:
         self.input.press("Enter")
 
     def conversation(self, name: str) -> Locator:
-        return self.conversations.filter(has_text=name)
+        """The sidebar row whose name is exactly ``name``."""
+        exact = re.compile(rf"^{re.escape(name)}$")
+        return self.conversations.filter(
+            has=self.page.locator(".conv-name", has_text=exact)
+        )
+
+    def conversation_names(self) -> Locator:
+        return self.conversations.locator(".conv-name")
+
+    def menu_button(self, name: str) -> Locator:
+        return self.page.get_by_role("button", name=f"Actions for {name}", exact=True)
+
+    def open_menu(self, name: str) -> Locator:
+        """Open conversation ``name``'s ⋯ menu; returns the menu."""
+        self.menu_button(name).click()
+        expect(self.menu).to_be_visible()
+        return self.menu
+
+    def menu_item(self, label: str) -> Locator:
+        return self.menu.get_by_role("menuitem", name=label, exact=True)
 
     def trajectory_buttons(self, row: Locator | None = None) -> Locator:
         scope = row if row is not None else self.page.locator("#messages")
@@ -247,10 +274,22 @@ def chat(page: Page, bot: BotServer) -> ChatPage:
 
 
 @pytest.fixture
-def new_tab(context, bot: BotServer):
+def open_chat(page: Page, bot_unstarted: BotServer):
+    """Start the bot (after seeding ``bot_unstarted``) and open a tab: ``open_chat()``."""
+
+    def open_first_tab() -> ChatPage:
+        bot_unstarted.start()
+        return ChatPage(page, bot_unstarted).open()
+
+    return open_first_tab
+
+
+@pytest.fixture
+def new_tab(context, bot_unstarted: BotServer):
     """Open another tab (same browser context) on the UI: ``new_tab()``."""
 
     def open_tab() -> ChatPage:
-        return ChatPage(context.new_page(), bot).open()
+        bot_unstarted.start()
+        return ChatPage(context.new_page(), bot_unstarted).open()
 
     return open_tab
