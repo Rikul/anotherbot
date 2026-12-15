@@ -160,6 +160,14 @@ class BotServer:
     def db_path(self) -> Path:
         return self.home / "app.db"
 
+    def add_skill(self, name: str, description: str, body: str = "Do it.") -> None:
+        """Add a user skill (``$ANOTHERBOT_HOME/skills/<name>/SKILL.md``)."""
+        skill_dir = self.home / "skills" / name
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: {description}\n---\n{body}\n"
+        )
+
     def seed_conversation(
         self, name: str, messages: list[tuple[str, str]] = (), channel: str = "web"
     ) -> int:
@@ -180,14 +188,22 @@ class BotServer:
             history.add_message(role, content, conv_id)
         return conv_id
 
-    def start(self) -> None:
-        """Tell the waiting bot to go, and wait until the web UI answers."""
+    def start(self, env: dict[str, str] | None = None) -> None:
+        """Tell the waiting bot to go, and wait until the web UI answers.
+
+        ``env`` adds config env vars read when the bot starts, e.g.
+        ``{"WEB_PASSWORD": "…"}``.
+        """
         if self.started:
             return
         self.started = True
         self.port = _free_port()
         self.url = f"http://127.0.0.1:{self.port}"
-        go = {"LLM_BASE_URL": self.llm.base_url, "WEBSOCKET_PORT": str(self.port)}
+        go = {
+            **(env or {}),
+            "LLM_BASE_URL": self.llm.base_url,
+            "WEBSOCKET_PORT": str(self.port),
+        }
         try:
             self.proc.stdin.write(json.dumps(go) + "\n")
             self.proc.stdin.close()
@@ -198,7 +214,8 @@ class BotServer:
             if self.proc.poll() is not None:
                 raise RuntimeError(f"bot exited on startup:\n{self.diagnostics()}")
             try:
-                if requests.get(f"{self.url}/api/status", timeout=1).ok:
+                # any answer will do: with WEB_PASSWORD set it is a 401
+                if requests.get(f"{self.url}/api/status", timeout=1).status_code < 500:
                     return
             except requests.ConnectionError:
                 pass
@@ -300,6 +317,11 @@ class ChatPage:
         )
         self.file_chips = page.locator("#messages .msg-file")
         self.lightbox = page.get_by_role("dialog")
+        # Slash-command autocomplete above the input.
+        self.suggestions = page.get_by_role("listbox", name="Command suggestions")
+        self.suggestion_options = self.suggestions.get_by_role("option")
+        self.suggestion_labels = self.suggestion_options.locator(".cmd-label")
+        self.logout_button = page.get_by_role("button", name="Log out")
 
     def open(self) -> ChatPage:
         self.page.goto(self.bot.url)
@@ -373,6 +395,20 @@ class ChatPage:
     def expect_idle(self) -> None:
         expect(self.thinking).to_be_hidden()
         expect(self.stop_button).to_be_hidden()
+
+
+class LoginPage:
+    """The login page (only served when ``WEB_PASSWORD`` is set)."""
+
+    def __init__(self, page: Page) -> None:
+        self.page = page
+        self.password = page.get_by_placeholder("Password")
+        self.submit = page.get_by_role("button", name="Log in")
+        self.error = page.locator("#login-error")
+
+    def log_in(self, password: str) -> None:
+        self.password.fill(password)
+        self.submit.click()
 
 
 @pytest.fixture
