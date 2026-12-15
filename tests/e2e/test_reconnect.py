@@ -150,7 +150,7 @@ def test_a_turn_that_never_started_clears_the_working_state(open_chat, fake_sock
     # once the server says the turn started, which here it never does.
     expect(chat.thinking).to_be_visible()
     expect(chat.stop_button).to_be_hidden()
-    assert fake_socket.received[-1] == {"type": "message", "content": "hello"}
+    fake_socket.wait_for_received({"type": "message", "content": "hello"})
 
     # e.g. the bot is restarting: the message was refused, no turn will run
     fake_socket.send(

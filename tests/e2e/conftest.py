@@ -521,19 +521,25 @@ class FakeSocket:
         for frame in self.on_connect:
             ws.send(json.dumps(frame))
 
-    def wait_for_connection(self, timeout_ms: int = 10_000):
-        """The newest connection, waiting for the page to open one if needed.
-
-        Waits through Playwright, not time.sleep(): with the sync API the
-        route handler only runs while the test is inside a Playwright call.
-        """
+    def _wait(self, done, what: str, timeout_ms: int = 10_000) -> None:
+        """Wait until ``done()``, through Playwright, not time.sleep(): with
+        the sync API the route and message handlers only run while the test
+        is inside a Playwright call."""
         waited = 0
-        while not self.connections:
+        while not done():
             if waited >= timeout_ms:
-                raise AssertionError("the page never opened its WebSocket")
+                raise AssertionError(f"timed out waiting for {what}")
             self.page.wait_for_timeout(50)
             waited += 50
+
+    def wait_for_connection(self):
+        """The newest connection, waiting for the page to open one if needed."""
+        self._wait(lambda: self.connections, "the page to open its WebSocket")
         return self.connections[-1]
+
+    def wait_for_received(self, frame: dict) -> None:
+        """Wait until the page has sent ``frame``."""
+        self._wait(lambda: frame in self.received, f"the page to send {frame}")
 
     def send(self, frame: dict) -> None:
         """Send ``frame`` to the page on the newest connection."""
