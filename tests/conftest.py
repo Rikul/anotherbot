@@ -3,6 +3,16 @@ import pytest
 import app.config as config
 from app.infra import memory_store, restart, skills
 
+
+def pytest_collection_modifyitems(items):
+    """Run the browser tests (marker ``e2e``) last.
+
+    Playwright's sync API keeps an event loop running on the main thread from
+    its first use until the session ends, so any asyncio test after it fails
+    with "cannot be called from a running event loop".
+    """
+    items.sort(key=lambda item: item.get_closest_marker("e2e") is not None)
+
 # Every env var app.config.load() reads. Cleared before each test so values from
 # the developer's shell or a .env file (load_dotenv runs when app.main is
 # imported) can't leak into tests; tests opt in with monkeypatch.setenv().

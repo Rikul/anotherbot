@@ -33,6 +33,10 @@ uv run pytest tests/test_agent.py::test_agent_loop_adds_user_message
 
 # Run integration tests
 uv run pytest tests/integration/
+
+# Browser tests of the web UI (once: uv run playwright install chromium)
+uv run pytest tests/e2e/            # add --headed --slowmo 300 to watch
+uv run pytest -m "not e2e"          # everything except them
 ```
 
 The project uses `uv` for dependency management. No compile step is needed.
@@ -166,5 +170,7 @@ Each channel **must** have its own `MessageQueue` instance to avoid cross-channe
 ## Testing Approach
 
 Unit tests mock `app.core.agent.Client` and `load_system_context` to isolate the agent loop logic. `run_tool` is patched at `app.core.tool_calls.run_tool` (where the function lives) since `handle_tool_call` uses a lazy import. Integration tests in `tests/integration/` mock only the OpenAI HTTP client and run the full pipeline including `main()`, argparse, and agent construction. Tests use `pytest-asyncio` for async test functions.
+
+Browser tests in `tests/e2e/` (marker `e2e`, pytest-playwright, headless Chromium; skipped when Chromium isn't installed, except in CI, which installs it and sets `E2E_REQUIRE_BROWSER` so a missing browser fails) pin the web UI's behaviour (`app/channels/frontend/app.js`). Each test gets a fresh bot process (it runs `app.main -q background`) in its own temp `ANOTHERBOT_HOME`. To skip the ~1 s of imports, `BotPool` keeps one spare `tests/e2e/bot_launcher.py` started during the previous test: it imports the app with its home already set (read at import) and waits on stdin; `BotServer.start()` sends a JSON line of the late env vars (fake model URL, port) and the bot is up in ~0.1 s. Stopped bots are reaped in the background unless the test failed. The bot runs with only the web channel and every config var set explicitly (empty ones too, so the developer's `.env` can't leak in), and `LLM_BASE_URL` pointing at `FakeLLM` (`tests/e2e/fake_llm.py`): an OpenAI-compatible server in the test process whose script decides each model response — `reply`, `tool_call`, `fail`, or `hold` (answer only after `step.release()`, so a test can act mid-turn). Auto-naming requests are answered automatically; an unscripted request, or a scripted response never requested, fails the test (and prints the bot's logs). `bot_unstarted.seed_conversation()` writes conversations before start. All page selectors live in `ChatPage` (`tests/e2e/conftest.py`), and tests use roles/labels where the markup has them, so a frontend refactor updates one class. A failing test prints the bot's stderr and `app.log`. `tests/conftest.py` sorts `e2e` tests last: Playwright's sync API keeps an event loop running on the main thread until the session ends, which breaks any asyncio test after it.
 
 Config is env-only, so tests set it with `monkeypatch.setenv(...)` and call `config.load()`. The autouse fixture in `tests/conftest.py` clears every config env var (`CONFIG_ENV_VARS`) and restores `config._config` around each test, so the developer's shell or `.env` never leaks in — add new config env vars to that list.

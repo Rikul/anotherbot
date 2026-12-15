@@ -27,10 +27,14 @@ dev = [
     "ddgs>=9.14.1",
     "httpx2>=2.13.1",
     "pylint>=4.1.2",
+    "pytest-playwright>=0.10.0",
 ]
 
 [tool.pytest.ini_options]
 asyncio_mode = "strict"
+markers = [
+    "e2e: browser tests of the web UI (tests/e2e; need `uv run playwright install chromium`)",
+]
 
 
 
