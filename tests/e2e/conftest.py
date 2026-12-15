@@ -497,3 +497,64 @@ def new_tab(context, bot_unstarted: BotServer):
         return ChatPage(context.new_page(), bot_unstarted).open()
 
     return open_tab
+
+
+class FakeSocket:
+    """Stands in for the bot's WebSocket (``/ws``), so a test sends the frames.
+
+    HTTP still goes to the real bot (history, conversations, commands); only
+    the frames are scripted, which lets a test produce orderings a real
+    server rarely does, e.g. a turn's reply replayed while the history that
+    already holds it is loading. Use the ``fake_socket`` fixture.
+    """
+
+    def __init__(self, page: Page) -> None:
+        self.page = page
+        self.connections = []  # each WebSocketRoute the page opened, newest last
+        self.received: list[dict] = []  # frames the page sent
+        self.on_connect: list[dict] = []  # sent to every new connection at once
+        page.route_web_socket(re.compile(r"/ws$"), self._accept)
+
+    def _accept(self, ws) -> None:
+        self.connections.append(ws)
+        ws.on_message(lambda m: self.received.append(json.loads(m)))
+        for frame in self.on_connect:
+            ws.send(json.dumps(frame))
+
+    def _wait(self, done, what: str, timeout_ms: int = 10_000) -> None:
+        """Wait until ``done()``, through Playwright, not time.sleep(): with
+        the sync API the route and message handlers only run while the test
+        is inside a Playwright call."""
+        waited = 0
+        while not done():
+            if waited >= timeout_ms:
+                raise AssertionError(f"timed out waiting for {what}")
+            self.page.wait_for_timeout(50)
+            waited += 50
+
+    def wait_for_connection(self):
+        """The newest connection, waiting for the page to open one if needed."""
+        self._wait(lambda: self.connections, "the page to open its WebSocket")
+        return self.connections[-1]
+
+    def wait_for_received(self, frame: dict) -> None:
+        """Wait until the page has sent ``frame``."""
+        self._wait(lambda: frame in self.received, f"the page to send {frame}")
+
+    def send(self, frame: dict) -> None:
+        """Send ``frame`` to the page on the newest connection."""
+        self.wait_for_connection().send(json.dumps(frame))
+
+    def drop(self) -> None:
+        """Close the newest connection, as a restarting server would."""
+        self.wait_for_connection().close()
+
+
+@pytest.fixture
+def fake_socket(page: Page) -> FakeSocket:
+    """Script ``page``'s WebSocket frames; set ``on_connect`` before opening it.
+
+    Open the page in the test body (``open_chat()``), not with the ``chat``
+    fixture, which may open it before this is in place.
+    """
+    return FakeSocket(page)
