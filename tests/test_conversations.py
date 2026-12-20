@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import sqlite3
-import pytest
 from pathlib import Path
-from unittest.mock import patch, MagicMock, AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 from app.infra.conversations import ConversationStore
 

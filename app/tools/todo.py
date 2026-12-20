@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from ..core.tool import Tool
 from ..infra.app_logging import log
 
-
 _VALID_STATUSES = {"todo", "in_progress", "done"}
 
 

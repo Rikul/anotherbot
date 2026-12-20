@@ -66,7 +66,6 @@ from .message import IncomingMessage, OutgoingMessage
 from .message_queue import MessageQueue
 from .web_auth import WebAuthMiddleware, is_loopback_host
 
-
 log = logging.getLogger(__name__)
 
 # The browser UI (index.html, login.html, CSS, JS, vendored libs).

@@ -5,23 +5,23 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 
-from ..infra.app_logging import log
 from ..channels.channel import Channel
+from ..channels.commands import BotCommand, answered_elsewhere, build_command_registry
 from ..channels.message import IncomingMessage, OutgoingMessage
 from ..channels.message_queue import MessageQueue
+from ..infra import restart, skills
+from ..infra.app_logging import log
+from ..infra.conversations import ConversationStore, current_dir
+from ..infra.message_history import MessageHistory
+from ..tools.todo import init_task_todos
+from . import runtime
 from .agent import (
-    ChatAgent,
     MAX_CONTEXT_MESSAGES,
     STOPPED_REPLY,
+    ChatAgent,
     TurnStopped,
     get_default_sys_prompt,
 )
-from ..infra.message_history import MessageHistory
-from ..infra.conversations import ConversationStore, current_dir
-from . import runtime
-from ..channels.commands import BotCommand, answered_elsewhere, build_command_registry
-from ..tools.todo import init_task_todos
-from ..infra import restart, skills
 
 _MAX_EMPTY_RETRIES = 5
 # How often a running turn checks the channel's stop flag. /stop cancels the

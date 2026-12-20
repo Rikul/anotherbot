@@ -1,6 +1,6 @@
 import pytest
 
-import app.config as config
+from app import config
 from app.infra import memory_store, restart, skills
 
 

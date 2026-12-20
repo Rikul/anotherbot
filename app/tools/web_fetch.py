@@ -49,4 +49,4 @@ class WebFetchTool(Tool):
 
         except Exception as e:  # pylint: disable=broad-exception-caught  # error goes back to the model
             log.error("Error fetching URL %s: %s", url, str(e))
-            return f"Error fetching URL {url}: {str(e)}"
+            return f"Error fetching URL {url}: {e!s}"

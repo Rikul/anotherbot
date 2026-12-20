@@ -9,15 +9,14 @@ import os
 from pathlib import Path
 
 from . import config
-from .infra.app_logging import setup_logging, log
-from .infra.setup import ensure_home_dir
-from .cli.cli import run_cli
 from .bg_server import start_server
-from .core import runtime
+from .cli.cli import run_cli
 from .core import mcp_manager as mcp
+from .core import runtime
 from .core.mcp_manager import initialize_mcp
-from .infra import tracer
-from .infra import restart
+from .infra import restart, tracer
+from .infra.app_logging import log, setup_logging
+from .infra.setup import ensure_home_dir
 
 
 def parse_args():

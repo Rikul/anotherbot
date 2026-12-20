@@ -1,7 +1,8 @@
-import pytest
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
-import app.config as config
+import pytest
+
+from app import config
 from app.core.client import Client
 
 # Env vars are cleared before every test by the autouse fixture in conftest.py.

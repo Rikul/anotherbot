@@ -7,9 +7,10 @@ the command name and returns the reply.
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable, Awaitable, Protocol, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Protocol
 
 from .. import config
 from ..core import mcp_manager as mcp

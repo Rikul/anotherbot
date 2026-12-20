@@ -1,11 +1,11 @@
 import json
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
-from unittest.mock import patch, MagicMock, AsyncMock
 
 from app.cli.cli import input_loop
-from app.main import main
 from app.core.mcp_manager import initialize_mcp
-
+from app.main import main
 
 # ---------------------------------------------------------------------------
 # input_loop

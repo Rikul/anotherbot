@@ -5,8 +5,9 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime
 from pathlib import Path
-from .app_logging import log
+
 from ..config import APP_DB, get_db_connection
+from .app_logging import log
 
 
 def _est_tokens(content: str) -> int:

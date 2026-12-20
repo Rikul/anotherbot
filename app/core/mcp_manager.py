@@ -9,10 +9,10 @@ from pathlib import Path
 from fastmcp import Client
 from fastmcp.client import StdioTransport
 
+from .. import config
 from ..infra.app_logging import log
 from ..infra.helpers import trunc_str_with_ellipsis
 from .tool import MAX_TOOL_RESULT_LENGTH
-from .. import config
 
 
 async def initialize_mcp() -> None:

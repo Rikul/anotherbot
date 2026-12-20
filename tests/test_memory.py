@@ -533,9 +533,8 @@ def test_schema_migration_runs_in_one_transaction(tmp_path):
 
     with patch.object(
         ms, "get_db_connection", lambda p: sqlite3.connect(p, factory=FailingRebuild)
-    ):
-        with pytest.raises(sqlite3.OperationalError):
-            MemoryStore(db_path=db)
+    ), pytest.raises(sqlite3.OperationalError):
+        MemoryStore(db_path=db)
     # The failed migration rolled back: the old index is still there, so the
     # next start retries the rebuild and the memory is searchable.
     assert [m["content"] for m in MemoryStore(db_path=db).search("dog")] == [

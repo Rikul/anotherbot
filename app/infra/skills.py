@@ -267,7 +267,7 @@ def skill_invocation(text: str) -> str | None:
     Callers try their registered slash commands first, so a command always
     wins over a skill with the same name.
     """
-    m = re.match(r"/(\S+)\s*(.*)\Z", text.strip(), re.S)
+    m = re.match(r"/(\S+)\s*(.*)\Z", text.strip(), re.DOTALL)
     if not m or not NAME_RE.match(m.group(1).lower()):
         return None
     skill = get_skill(m.group(1))

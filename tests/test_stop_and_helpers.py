@@ -9,10 +9,10 @@ import pytest
 from openai.types.chat import ChatCompletion
 
 from app.channels.message_queue import MessageQueue
+from app.core import tool_calls
 from app.core.agent import EMPTY_REPLY, STOPPED_REPLY, Agent
 from app.core.background_agent import INTERRUPTED_REPLY, BackgroundAgent
 from app.core.helper_agent import HelperAgent
-from app.core import tool_calls
 
 
 def _completion(message, finish_reason="stop"):

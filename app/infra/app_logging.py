@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import logging.handlers
+
 from ..config import PROJECT_HOME
 from .term_display import ANSI
 

@@ -10,35 +10,34 @@ import weakref
 
 from ..infra.app_logging import log
 from ..infra.helpers import trunc_str_with_ellipsis
-from ..tools.read_file import ReadFileTool
-from ..tools.write_file import WriteFileTool
 from ..tools.bash import BashTool
-from ..tools.fs_search import GlobTool, GrepTool, ListDirTool
-from ..tools.git_tools import GitDiffTool, GitLogTool, GitStatusTool
-from ..tools.web_fetch import WebFetchTool
-from ..tools.skill import UseSkillTool
-from ..tools.todo import TodoAddTool, TodoListTool, TodoClearTool, TodoUpdateTool
 from ..tools.calculator import CalculatorTool
-from ..tools.hackernews import HackerNewsTool
-
-from ..tools.web_search import WebSearchText
-from ..tools.web_search import WebSearchImages
-from ..tools.web_search import WebSearchVideos
-from ..tools.web_search import WebSearchNews
-from ..tools.web_search import WebSearchBooks
-
-from ..tools.sched_tasks_tool import (
-    ListScheduledTasks,
-    AddScheduledTask,
-    UpdateScheduledTask,
-    RemoveScheduledTask,
-    GetScheduledTaskOutput,
-)
-
+from ..tools.fs_search import GlobTool, GrepTool, ListDirTool
 from ..tools.get_city_state import GetCityState
 from ..tools.get_datetime import GetDateTime
+from ..tools.git_tools import GitDiffTool, GitLogTool, GitStatusTool
+from ..tools.hackernews import HackerNewsTool
 from ..tools.helper_agent import HelperAgentTool
-from ..tools.memory import SaveMemoryTool, SearchMemoryTool, DeleteMemoryTool
+from ..tools.memory import DeleteMemoryTool, SaveMemoryTool, SearchMemoryTool
+from ..tools.read_file import ReadFileTool
+from ..tools.sched_tasks_tool import (
+    AddScheduledTask,
+    GetScheduledTaskOutput,
+    ListScheduledTasks,
+    RemoveScheduledTask,
+    UpdateScheduledTask,
+)
+from ..tools.skill import UseSkillTool
+from ..tools.todo import TodoAddTool, TodoClearTool, TodoListTool, TodoUpdateTool
+from ..tools.web_fetch import WebFetchTool
+from ..tools.web_search import (
+    WebSearchBooks,
+    WebSearchImages,
+    WebSearchNews,
+    WebSearchText,
+    WebSearchVideos,
+)
+from ..tools.write_file import WriteFileTool
 from . import mcp_manager as mcp
 from .tool import MAX_TOOL_RESULT_LENGTH
 from .toolsets import TOOLSETS
@@ -398,7 +397,7 @@ async def run_tool(tool_name: str, tool_args: dict) -> str:
             result = await result
     except Exception as e:  # pylint: disable=broad-exception-caught  # error goes back to the model
         log.error("Error running tool %s: %s", tool_name, str(e))
-        result = f"Error running tool {tool_name}: {str(e)}"
+        result = f"Error running tool {tool_name}: {e!s}"
     finally:
         os.chdir(original_cwd)
 

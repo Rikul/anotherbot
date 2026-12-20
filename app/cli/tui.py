@@ -69,10 +69,10 @@ from ..channels.commands import (
     CommandRegistry,
     answered_elsewhere,
     build_command_registry,
+    skill_completions,
 )
-from ..core.toolsets import DEFAULT_MODE, TUI_START_MODE, mode_name
-from ..channels.commands import skill_completions
 from ..core import runtime, tool_calls
+from ..core.toolsets import DEFAULT_MODE, TUI_START_MODE, mode_name
 from ..infra import skills
 from ..infra.app_logging import log
 from .cli_agent import CliAgent
@@ -80,11 +80,10 @@ from .tui_text import (  # noqa: F401  # pylint: disable=unused-import  # re-exp
     _HINTS,
     COMMAND_STYLE,
     USER_STYLE,
-    _OutputControl,
-    user_block,
     Transcript,
     TuiCompleter,
     _h,
+    _OutputControl,
     clean,
     extract_attachments,
     format_tokens,
@@ -92,6 +91,7 @@ from .tui_text import (  # noqa: F401  # pylint: disable=unused-import  # re-exp
     osc52_copy,
     summarize_args,
     summarize_result,
+    user_block,
 )
 
 HISTORY_FILE = config.PROJECT_HOME / "cli_history"

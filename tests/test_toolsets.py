@@ -136,10 +136,10 @@ async def test_helper_agent_tool_rejects_unknown_toolset():
 # Agent tool modes (/ask, /yolo, /readonly, /toolset)
 # ---------------------------------------------------------------------------
 
-from app.channels.channel import ChannelType  # noqa: E402
-from app.channels.commands import build_command_registry  # noqa: E402
-from app.core.agent import Agent  # noqa: E402
-from app.core.toolsets import AGENT_MODES, DEFAULT_MODE, mode_name  # noqa: E402
+from app.channels.channel import ChannelType
+from app.channels.commands import build_command_registry
+from app.core.agent import Agent
+from app.core.toolsets import AGENT_MODES, DEFAULT_MODE, mode_name
 
 
 class _ModeAgent(Agent):

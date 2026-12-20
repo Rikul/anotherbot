@@ -1,5 +1,6 @@
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
+
 import pytest
-from unittest.mock import patch, MagicMock, AsyncMock, ANY
 
 from app.bg_server import start_server
 
@@ -184,7 +185,7 @@ def _web_server_patches():
 
 @pytest.mark.asyncio
 async def test_exposed_web_without_password_is_skipped_and_server_exits(monkeypatch):
-    import app.config as config
+    from app import config
 
     monkeypatch.setenv("WEBSOCKET_HOST", "0.0.0.0")
     config.load()
@@ -203,7 +204,7 @@ async def test_exposed_web_without_password_is_skipped_and_server_exits(monkeypa
 
 @pytest.mark.asyncio
 async def test_exposed_web_without_password_keeps_other_channels(monkeypatch):
-    import app.config as config
+    from app import config
 
     monkeypatch.setenv("WEBSOCKET_HOST", "0.0.0.0")
     monkeypatch.setenv("DISCORD_BOT_TOKEN", "discord-token")
@@ -228,7 +229,7 @@ async def test_exposed_web_without_password_keeps_other_channels(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_exposed_web_with_password_starts(monkeypatch):
-    import app.config as config
+    from app import config
     from app.channels.web_auth import WebAuthMiddleware
 
     monkeypatch.setenv("WEBSOCKET_HOST", "0.0.0.0")
@@ -296,7 +297,7 @@ async def test_scheduled_tasks_gets_channels_keyed_by_delivery_channel_string():
 
 
 def test_telegram_channel_gets_the_agents_command_registry(monkeypatch):
-    import app.config as config
+    from app import config
     from app.bg_server import telegram_channel_agent
 
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:abc")
@@ -311,7 +312,7 @@ def test_telegram_channel_gets_the_agents_command_registry(monkeypatch):
 
 
 def test_web_channel_gets_the_agents_command_registry(monkeypatch):
-    import app.config as config
+    from app import config
     from app.bg_server import web_channel_agent
 
     monkeypatch.setenv("WEBSOCKET_HOST", "127.0.0.1")
@@ -329,6 +330,7 @@ def test_web_channel_gets_the_agents_command_registry(monkeypatch):
 async def test_restart_request_cancels_channels_and_returns():
     """/restart or SIGHUP: start_server waits for idle, stops every channel task and returns."""
     import asyncio
+
     from app.infra import restart
 
     cancelled = []
@@ -366,6 +368,7 @@ async def test_sighup_requests_restart():
     import asyncio
     import os
     import signal
+
     from app.infra import restart
 
     mock_config = _make_config(discord_token="discord-token")

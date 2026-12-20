@@ -1,12 +1,11 @@
+import asyncio
 import json
 from datetime import datetime
-from unittest.mock import MagicMock, AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from app.core.helper_agent import HelperAgent
-import asyncio
-
 from app.infra.tracer import Tracer, close_all, set_tracing
 
 

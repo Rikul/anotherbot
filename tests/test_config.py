@@ -1,6 +1,6 @@
 import pytest
 
-import app.config as config
+from app import config
 
 # Env vars are cleared before every test by the autouse fixture in conftest.py.
 

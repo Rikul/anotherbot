@@ -1,11 +1,11 @@
 """Per-channel incoming/outgoing queues between a channel and its agent."""
 
 import asyncio
-from typing import Callable, Awaitable
-from .channel import Channel
-from .message import IncomingMessage, OutgoingMessage
+from collections.abc import Awaitable, Callable
 
 from ..infra.app_logging import log
+from .channel import Channel
+from .message import IncomingMessage, OutgoingMessage
 
 # callback type: receives outbound message and delivers it
 DeliveryFn = Callable[[OutgoingMessage], Awaitable[None]]

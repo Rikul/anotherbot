@@ -1,12 +1,13 @@
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
-from unittest.mock import patch, MagicMock, AsyncMock
 
 from app.core.tool_calls import (
-    run_tool,
-    tool_registry,
     all_tool_specs,
     get_all_tool_specs,
+    run_tool,
     run_tool_async,
+    tool_registry,
 )
 
 
@@ -94,7 +95,7 @@ def test_tool_subclass_without_call_is_rejected():
 
     with pytest.raises(TypeError, match="must define call"):
 
-        class NoCall(Tool):  # noqa: F841
+        class NoCall(Tool):
             @staticmethod
             def spec():
                 return {}

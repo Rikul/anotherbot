@@ -19,7 +19,7 @@ async def input_loop() -> AsyncIterator[str]:
     while True:
         try:
             user_input = await loop.run_in_executor(None, lambda: input("> "))
-            print("", end="\r")  # clean up line
+            print(end="\r")  # clean up line
 
             if user_input.strip():
                 yield user_input

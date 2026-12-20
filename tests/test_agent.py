@@ -1,9 +1,10 @@
 import asyncio
 import json
-import pytest
-from unittest.mock import patch, MagicMock, AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
-import app.config as config
+import pytest
+
+from app import config
 from app.cli.cli_agent import CliAgent as Agent
 
 
@@ -47,17 +48,16 @@ def make_agent(auto_approve=True, max_iterations=10):
         with patch(
             "app.cli.cli_agent.get_default_sys_prompt",
             return_value="You are a helpful assistant.",
-        ):
-            with patch("app.cli.cli_agent.MessageHistory") as MockHistory:
-                MockHistory.return_value.get_history.return_value = []
-                with patch("app.cli.cli_agent.ConversationStore") as MockStore:
-                    MockStore.return_value.get_last_for_cwd.return_value = _MOCK_CONV
-                    MockStore.return_value.get.return_value = _MOCK_CONV
-                    MockStore.return_value.load_messages.return_value = []
-                    MockStore.return_value.count_user_messages.return_value = 0
-                    agent = Agent(
-                        auto_approve=auto_approve, max_iterations=max_iterations
-                    )
+        ), patch("app.cli.cli_agent.MessageHistory") as MockHistory:
+            MockHistory.return_value.get_history.return_value = []
+            with patch("app.cli.cli_agent.ConversationStore") as MockStore:
+                MockStore.return_value.get_last_for_cwd.return_value = _MOCK_CONV
+                MockStore.return_value.get.return_value = _MOCK_CONV
+                MockStore.return_value.load_messages.return_value = []
+                MockStore.return_value.count_user_messages.return_value = 0
+                agent = Agent(
+                    auto_approve=auto_approve, max_iterations=max_iterations
+                )
     # Attach the mock client so callers can reconfigure it after construction
     agent.client = mock_openai
     return agent, mock_openai
@@ -161,10 +161,9 @@ async def test_agent_loop_respects_max_iterations():
         with patch(
             "app.cli.cli_agent.get_default_sys_prompt",
             return_value="You are a helpful assistant.",
-        ):
-            with patch("app.cli.cli_agent.MessageHistory") as MockHistory:
-                MockHistory.return_value.get_history.return_value = []
-                agent = Agent(auto_approve=True, max_iterations=3)
+        ), patch("app.cli.cli_agent.MessageHistory") as MockHistory:
+            MockHistory.return_value.get_history.return_value = []
+            agent = Agent(auto_approve=True, max_iterations=3)
     agent.client = mock_client
 
     mock_tool_call = MagicMock()
@@ -204,10 +203,9 @@ async def test_agent_loop_runs_tool_when_auto_approve():
         with patch(
             "app.cli.cli_agent.get_default_sys_prompt",
             return_value="You are a helpful assistant.",
-        ):
-            with patch("app.cli.cli_agent.MessageHistory") as MockHistory:
-                MockHistory.return_value.get_history.return_value = []
-                agent = Agent(auto_approve=True, max_iterations=10)
+        ), patch("app.cli.cli_agent.MessageHistory") as MockHistory:
+            MockHistory.return_value.get_history.return_value = []
+            agent = Agent(auto_approve=True, max_iterations=10)
     agent.client = mock_client
 
     mock_tool_call = MagicMock()
@@ -269,10 +267,9 @@ async def test_agent_loop_breaks_on_length_finish_reason():
         with patch(
             "app.cli.cli_agent.get_default_sys_prompt",
             return_value="You are a helpful assistant.",
-        ):
-            with patch("app.cli.cli_agent.MessageHistory") as MockHistory:
-                MockHistory.return_value.get_history.return_value = []
-                agent = Agent(auto_approve=True, max_iterations=10)
+        ), patch("app.cli.cli_agent.MessageHistory") as MockHistory:
+            MockHistory.return_value.get_history.return_value = []
+            agent = Agent(auto_approve=True, max_iterations=10)
     agent.client = mock_client
 
     msg_partial = MagicMock()
@@ -351,11 +348,10 @@ async def test_agent_loop_gathers_multiple_tool_calls_in_parallel():
         side_effect=[response_with_tools, response_final]
     )
 
-    with patch("app.core.tool_calls.run_tool", return_value="result"):
-        with patch(
-            "app.core.agent.asyncio.gather", wraps=asyncio.gather
-        ) as mock_gather:
-            await agent.agent_loop("run two tools")
+    with patch("app.core.tool_calls.run_tool", return_value="result"), patch(
+        "app.core.agent.asyncio.gather", wraps=asyncio.gather
+    ) as mock_gather:
+        await agent.agent_loop("run two tools")
 
     mock_gather.assert_called_once()
     assert len(mock_gather.call_args[0]) == 2

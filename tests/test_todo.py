@@ -1,6 +1,7 @@
 import pytest
+
 import app.tools.todo as todo_module
-from app.tools.todo import TodoAddTool, TodoListTool, TodoUpdateTool, TodoClearTool
+from app.tools.todo import TodoAddTool, TodoClearTool, TodoListTool, TodoUpdateTool
 
 todo_add = TodoAddTool.call
 todo_list = TodoListTool.call

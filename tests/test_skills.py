@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from app.channels.channel import ChannelType
 from app.channels.commands import (
     BotCommand,
     CommandRegistry,
@@ -14,7 +15,6 @@ from app.channels.commands import (
     skills_cmd,
 )
 from app.channels.message import IncomingMessage
-from app.channels.channel import ChannelType
 from app.core.agent import get_default_sys_prompt
 from app.core.tool_calls import _HELPER_AGENT_TOOLS, is_read_only, tool_registry
 from app.infra import skills

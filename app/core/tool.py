@@ -1,7 +1,8 @@
 """Base class for built-in tools the agent can call."""
 
 from abc import ABC, abstractmethod
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 # Tool results (built-in and MCP) are truncated to this many characters.
 MAX_TOOL_RESULT_LENGTH = 16000

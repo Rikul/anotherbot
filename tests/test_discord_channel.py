@@ -1,9 +1,10 @@
-import pytest
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import discord
-from unittest.mock import patch, MagicMock, AsyncMock
+import pytest
 
 from app.channels.channel import ChannelType
-from app.channels.discord import DiscordChannel, MAX_DISCORD_LENGTH
+from app.channels.discord import MAX_DISCORD_LENGTH, DiscordChannel
 from app.channels.message import OutgoingMessage
 from app.channels.message_queue import MessageQueue
 

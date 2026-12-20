@@ -21,10 +21,10 @@ from telegram.ext import (
     filters,
 )
 
-from .message_queue import MessageQueue
 from .channel import Channel, ChannelType
 from .commands import CommandRegistry, skill_completions
-from .message import OutgoingMessage, IncomingMessage
+from .message import IncomingMessage, OutgoingMessage
+from .message_queue import MessageQueue
 
 log = logging.getLogger(__name__)
 

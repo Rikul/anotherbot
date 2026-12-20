@@ -4,9 +4,9 @@ import logging
 
 import discord
 
-from .message_queue import MessageQueue
 from .channel import Channel, ChannelType
-from .message import OutgoingMessage, IncomingMessage
+from .message import IncomingMessage, OutgoingMessage
+from .message_queue import MessageQueue
 
 log = logging.getLogger(__name__)
 

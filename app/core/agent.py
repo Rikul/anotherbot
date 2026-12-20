@@ -15,13 +15,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .. import config
-from .client import Client
 from ..infra.app_logging import log
 from ..infra.conversations import current_dir
 from ..infra.memory_store import MAX_CORE_MEMORIES, MemoryStore, format_memory
 from ..infra.skills import skills_prompt_section
 from ..infra.tracer import Tracer, redact
 from . import runtime
+from .client import Client
 from .turn_context import CURRENT_AGENT
 
 if TYPE_CHECKING:
@@ -572,7 +572,7 @@ class Agent(ABC):
                 self._untrusted_output_seen = True
             return f"{result}{note}" if note else result
         except Exception as e:  # pylint: disable=broad-exception-caught  # error goes back to the model
-            error_msg = f"Error running tool {tool_name}: {str(e)}"
+            error_msg = f"Error running tool {tool_name}: {e!s}"
             log.error(error_msg)
             return error_msg
 

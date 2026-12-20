@@ -1,6 +1,7 @@
-import pytest
 from types import SimpleNamespace
-from unittest.mock import patch, MagicMock, AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 from app.channels.channel import ChannelType
 from app.channels.message import OutgoingMessage
@@ -223,7 +224,8 @@ def test_every_shipped_skill_can_be_run_from_its_menu_entry():
 
 
 def _registry(*names):
-    from app.channels.commands import BotCommand as Cmd, CommandRegistry
+    from app.channels.commands import BotCommand as Cmd
+    from app.channels.commands import CommandRegistry
 
     registry = CommandRegistry()
     for name in names:

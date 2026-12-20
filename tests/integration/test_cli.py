@@ -7,8 +7,9 @@ agent construction, iteration logic, tool dispatch) runs as it would in
 production.
 """
 
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
-from unittest.mock import patch, MagicMock, AsyncMock
 
 from app.main import main
 

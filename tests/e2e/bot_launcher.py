@@ -20,9 +20,9 @@ import sys
 # What the bot imports on start, so that the work is done before "go". Not
 # app.main itself: run_module below executes it, and a module imported first
 # would run twice (runpy warns about exactly that).
-import app.bg_server  # noqa: F401  pylint: disable=unused-import
-import app.channels.web_channel  # noqa: F401  pylint: disable=unused-import
-import app.cli.cli  # noqa: F401  pylint: disable=unused-import
+import app.bg_server
+import app.channels.web_channel
+import app.cli.cli
 import app.core.mcp_manager  # noqa: F401  pylint: disable=unused-import
 
 line = sys.stdin.readline()

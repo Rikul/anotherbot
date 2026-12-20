@@ -6,13 +6,13 @@ import os
 import signal
 
 from . import config
-from .infra.app_logging import log
-from .infra import restart
-from .core.background_agent import BackgroundAgent
-from .channels.message_queue import MessageQueue
-from .core.scheduled_tasks import ScheduledTasks
-from .core import runtime
 from .channels.channel import Channel, ChannelType
+from .channels.message_queue import MessageQueue
+from .core import runtime
+from .core.background_agent import BackgroundAgent
+from .core.scheduled_tasks import ScheduledTasks
+from .infra import restart
+from .infra.app_logging import log
 
 
 def telegram_channel_agent() -> tuple[

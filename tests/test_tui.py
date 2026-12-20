@@ -1,7 +1,7 @@
 """Tests for the interactive terminal UI (app/cli/tui.py)."""
 
-import base64
 import asyncio
+import base64
 import io
 import json
 from types import SimpleNamespace
@@ -24,7 +24,6 @@ from app.cli.tui import (
     summarize_args,
     summarize_result,
 )
-
 
 # --- helpers -----------------------------------------------------------------
 

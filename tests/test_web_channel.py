@@ -1,6 +1,7 @@
 import json
-import pytest
 from unittest.mock import AsyncMock
+
+import pytest
 
 from app.channels.channel import ChannelType
 from app.channels.message import OutgoingMessage
@@ -447,6 +448,7 @@ def test_login_page_404_without_password():
 
 def test_conversations_api_lists_all_and_active_id():
     from unittest.mock import patch
+
     from starlette.testclient import TestClient
 
     ch, _ = make_web_channel()
@@ -469,6 +471,7 @@ def test_conversations_api_lists_all_and_active_id():
 
 def test_status_api_returns_runtime_model():
     from unittest.mock import patch
+
     from starlette.testclient import TestClient
 
     ch, _ = make_web_channel()
@@ -511,7 +514,9 @@ async def test_websocket_message_is_enqueued_for_agent():
 def api_client(tmp_path):
     """A started channel whose API uses a temp ConversationStore."""
     from unittest.mock import patch
+
     from starlette.testclient import TestClient
+
     from app.infra.conversations import ConversationStore
 
     store = ConversationStore(db_path=tmp_path / "app.db")
@@ -574,6 +579,7 @@ def test_rename_api_get_does_not_rename(api_client):
 
 def test_export_api_downloads_json_without_writing_on_server(api_client, tmp_path):
     from unittest.mock import patch
+
     from app.infra import conversations
 
     client, store = api_client
@@ -743,7 +749,7 @@ async def test_busy_frames_are_queued_in_order_and_broadcast_with_stopped_flag()
     while not mq.outgoing.empty():
         await ch.send_message(mq.outgoing.get_nowait())
 
-    busy = lambda b, s: {  # noqa: E731
+    busy = lambda b, s: {
         "type": "busy",
         "busy": b,
         "stopped": s,
@@ -1039,6 +1045,7 @@ def test_frontend_renders_attachment_markers():
 
 def test_commands_api_lists_registry_plus_whoami_sorted(monkeypatch, tmp_path):
     from starlette.testclient import TestClient
+
     from app.channels.commands import BotCommand, CommandRegistry
     from app.infra import skills
 
@@ -1064,6 +1071,7 @@ def test_commands_api_lists_registry_plus_whoami_sorted(monkeypatch, tmp_path):
 
 def test_commands_api_includes_skills_not_shadowed_by_commands(monkeypatch, tmp_path):
     from starlette.testclient import TestClient
+
     from app.channels.commands import BotCommand, CommandRegistry
     from app.infra import skills
 

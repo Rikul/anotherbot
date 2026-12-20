@@ -8,8 +8,8 @@ from datetime import datetime, timedelta
 
 from ..channels.message import OutgoingMessage
 from ..config import get_db_connection
-from ..infra.app_logging import log
 from ..infra import restart
+from ..infra.app_logging import log
 from .helper_agent import HelperAgent
 
 TASKS_SYSTEM_PROMPT = """

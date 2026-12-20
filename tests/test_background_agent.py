@@ -1,13 +1,14 @@
 import asyncio
 import json
-import pytest
-from unittest.mock import patch, MagicMock, AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
-import app.config as config
-from app.core.background_agent import BackgroundAgent
+import pytest
+
+from app import config
 from app.channels.channel import ChannelType
 from app.channels.message import IncomingMessage
 from app.channels.message_queue import MessageQueue
+from app.core.background_agent import BackgroundAgent
 
 # Mock Channel instance (Channel is now an ABC, not an enum)
 _mock_channel = MagicMock()
@@ -52,17 +53,16 @@ def make_agent(max_iterations=10):
         with patch(
             "app.core.background_agent.get_default_sys_prompt",
             return_value="You are a helpful assistant.",
-        ):
-            with patch("app.core.background_agent.MessageHistory") as MockHistory:
-                MockHistory.return_value.get_history.return_value = []
-                with patch("app.core.background_agent.ConversationStore") as MockStore:
-                    MockStore.return_value.get_last.return_value = _MOCK_CONV
-                    MockStore.return_value.get.return_value = _MOCK_CONV
-                    MockStore.return_value.load_messages.return_value = []
-                    MockStore.return_value.count_user_messages.return_value = 0
-                    agent = BackgroundAgent(
-                        mq=mq, channel=_mock_channel, max_iterations=max_iterations
-                    )
+        ), patch("app.core.background_agent.MessageHistory") as MockHistory:
+            MockHistory.return_value.get_history.return_value = []
+            with patch("app.core.background_agent.ConversationStore") as MockStore:
+                MockStore.return_value.get_last.return_value = _MOCK_CONV
+                MockStore.return_value.get.return_value = _MOCK_CONV
+                MockStore.return_value.load_messages.return_value = []
+                MockStore.return_value.count_user_messages.return_value = 0
+                agent = BackgroundAgent(
+                    mq=mq, channel=_mock_channel, max_iterations=max_iterations
+                )
     agent.client = mock_openai
     return agent, mock_openai, mq
 
@@ -141,11 +141,10 @@ async def test_agent_loop_raises_on_empty_choices():
 
     with patch(
         "app.core.background_agent.asyncio.sleep", new_callable=AsyncMock
-    ) as mock_sleep:
-        with pytest.raises(
-            RuntimeError, match="No choices in API response after 5 retries"
-        ):
-            await agent.agent_loop("Hello")
+    ) as mock_sleep, pytest.raises(
+        RuntimeError, match="No choices in API response after 5 retries"
+    ):
+        await agent.agent_loop("Hello")
     assert mock_sleep.call_count == 5
 
 
@@ -431,11 +430,10 @@ async def test_agent_loop_gathers_multiple_tool_calls_in_parallel():
         side_effect=[response_with_tools, response_final]
     )
 
-    with patch("app.core.tool_calls.run_tool", return_value="result"):
-        with patch(
-            "app.core.agent.asyncio.gather", wraps=asyncio.gather
-        ) as mock_gather:
-            await agent.agent_loop("run two tools")
+    with patch("app.core.tool_calls.run_tool", return_value="result"), patch(
+        "app.core.agent.asyncio.gather", wraps=asyncio.gather
+    ) as mock_gather:
+        await agent.agent_loop("run two tools")
 
     mock_gather.assert_called_once()
     assert len(mock_gather.call_args[0]) == 2
@@ -589,6 +587,7 @@ async def test_agent_loop_saves_turn_trajectory_and_notifies_channel(tmp_path):
     """A turn's tool calls, tool results and per-call usage are stored against
     the final assistant message, and the channel hears about it."""
     from openai.types.chat import ChatCompletion
+
     from app.infra.conversations import ConversationStore
     from app.infra.message_history import MessageHistory
 

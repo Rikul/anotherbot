@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
-import app.config as config
+from app import config
 from app.core import scheduled_tasks as st
 from app.infra import restart
 

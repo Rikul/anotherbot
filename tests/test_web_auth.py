@@ -2,7 +2,7 @@ import pytest
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-import app.channels.web_auth as web_auth
+from app.channels import web_auth
 from app.channels.message_queue import MessageQueue
 from app.channels.web_auth import COOKIE_NAME, WebAuthMiddleware, is_loopback_host
 from app.channels.web_channel import WebChannel

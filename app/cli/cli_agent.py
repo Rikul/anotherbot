@@ -8,7 +8,7 @@ from typing import Protocol
 
 from ..channels.channel import ChannelType
 from ..core import runtime
-from ..core.agent import ChatAgent, MAX_CONTEXT_MESSAGES, get_default_sys_prompt
+from ..core.agent import MAX_CONTEXT_MESSAGES, ChatAgent, get_default_sys_prompt
 from ..core.tool_calls import is_read_only
 from ..infra.conversations import ConversationStore, current_dir
 from ..infra.message_history import MessageHistory

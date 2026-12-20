@@ -1,13 +1,14 @@
-import pytest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
+
+import pytest
 
 from app.channels.commands import (
     BotCommand,
     CommandRegistry,
-    status_cmd,
     help_cmd,
     model_cmd,
+    status_cmd,
     trace_cmd,
 )
 
@@ -265,6 +266,7 @@ def _spec(name, desc=""):
 
 async def _run_mcp(args, mgr):
     from unittest.mock import patch
+
     from app.channels.commands import mcp_cmd
 
     with patch("app.core.mcp_manager.mcp_manager", mgr):
@@ -441,6 +443,7 @@ async def test_delete_cmd_on_channels_last_conversation_starts_a_new_one(tmp_pat
 @pytest.mark.asyncio
 async def test_delete_cmd_on_own_active_switches_to_channels_most_recent(tmp_path):
     import time
+
     from app.channels.commands import delete_conversation_cmd
     from app.infra.conversations import ConversationStore
 
@@ -504,6 +507,7 @@ async def test_delete_cmd_bad_args(tmp_path, args, expected):
 
 def test_delete_is_in_the_standard_registry():
     from unittest.mock import MagicMock
+
     from app.channels.commands import build_command_registry
 
     agent = MagicMock(channel_str="web")
