@@ -78,6 +78,41 @@ def discord_channel_agent() -> tuple[
     return discord_channel, discord_agent, discord_mq
 
 
+def slack_channel_agent() -> tuple[
+    Channel | None, BackgroundAgent | None, MessageQueue | None
+]:
+    """Create and start the Slack channel and its agent if configured; otherwise return Nones."""
+    slack_channel = None
+    slack_agent = None
+    slack_mq = None
+
+    if config.get("slack"):
+        bot_token = config.slack.get("BOT_TOKEN")
+        app_token = config.slack.get("APP_TOKEN")
+        if not bot_token or not app_token:
+            log.error(
+                "Slack BOT_TOKEN and APP_TOKEN are both required, skipping Slack channel"
+            )
+        else:
+            from .channels.slack import SlackChannel  # pylint: disable=import-outside-toplevel  # only load configured channels' deps
+
+            slack_mq = MessageQueue()
+            slack_channel = SlackChannel(
+                slack_mq,
+                bot_token=bot_token,
+                app_token=app_token,
+                allow_from=config.slack.get("ALLOW_FROM", []),
+            )
+            slack_channel.start()
+            slack_agent = BackgroundAgent(
+                mq=slack_mq,
+                channel=slack_channel,
+                max_iterations=runtime.get("max_iterations", 250),
+            )
+
+    return slack_channel, slack_agent, slack_mq
+
+
 def web_channel_agent() -> tuple[
     Channel | None, BackgroundAgent | None, MessageQueue | None
 ]:
@@ -148,6 +183,7 @@ async def start_server() -> None:
     channel_setups = {
         ChannelType.TELEGRAM.value: telegram_channel_agent(),
         ChannelType.DISCORD.value: discord_channel_agent(),
+        ChannelType.SLACK.value: slack_channel_agent(),
         ChannelType.WEB.value: web_channel_agent(),
     }
 

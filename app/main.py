@@ -69,7 +69,7 @@ def parse_args():
     # command is "background".
     subparsers = parser.add_subparsers(dest="command", metavar="{background}")
     subparsers.add_parser(
-        "background", help="Run the Telegram / Discord / web UI server"
+        "background", help="Run the Telegram / Discord / Slack / web UI server"
     )
 
     args = parser.parse_args()
@@ -88,7 +88,7 @@ def parse_args():
 
 
 async def run_background_agent():
-    """Run the background server (Telegram / Discord / web channels)."""
+    """Run the background server (Telegram / Discord / Slack / web channels)."""
     await start_server()
 
 

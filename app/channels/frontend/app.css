@@ -238,6 +238,7 @@ body {
 }
 .conv-channel-telegram { background: #229ed9; color: #fff; }
 .conv-channel-discord  { background: #5865f2; color: #fff; }
+.conv-channel-slack    { background: #4a154b; color: #fff; }
 .conv-channel-cli      { background: #6b7280; color: #fff; }
 .conv-channel-web      { background: var(--accent); color: #fff; }
 

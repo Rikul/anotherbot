@@ -48,6 +48,8 @@ def get_db_connection(
 _STRING_ENV_VARS: dict[str, tuple[str, ...]] = {
     "TELEGRAM_BOT_TOKEN": ("telegram", "BOT_TOKEN"),
     "DISCORD_BOT_TOKEN": ("discord", "TOKEN"),
+    "SLACK_BOT_TOKEN": ("slack", "BOT_TOKEN"),
+    "SLACK_APP_TOKEN": ("slack", "APP_TOKEN"),
     "WEBSOCKET_HOST": ("websocket", "HOST"),
     "WEB_PASSWORD": ("web_password",),
     "LLM_BASE_URL": ("base_url",),
@@ -58,6 +60,10 @@ _STRING_ENV_VARS: dict[str, tuple[str, ...]] = {
 _ID_LIST_ENV_VARS: dict[str, tuple[str, ...]] = {
     "TELEGRAM_ALLOW_FROM": ("telegram", "ALLOW_FROM"),
     "DISCORD_ALLOW_FROM": ("discord", "ALLOW_FROM"),
+}
+# Comma-separated string ID lists (Slack user IDs look like U123ABC) -> config path.
+_STR_LIST_ENV_VARS: dict[str, tuple[str, ...]] = {
+    "SLACK_ALLOW_FROM": ("slack", "ALLOW_FROM"),
 }
 # Integer env vars -> config path. Invalid values raise ValueError.
 _INT_ENV_VARS: dict[str, tuple[str, ...]] = {
@@ -104,6 +110,9 @@ def load() -> None:
     for name, path in _ID_LIST_ENV_VARS.items():
         if value := os.environ.get(name):
             _put(cfg, path, [int(x.strip()) for x in value.split(",") if x.strip()])
+    for name, path in _STR_LIST_ENV_VARS.items():
+        if value := os.environ.get(name):
+            _put(cfg, path, [x.strip() for x in value.split(",") if x.strip()])
     for name, path in _INT_ENV_VARS.items():
         if value := os.environ.get(name):
             _put(cfg, path, _parse_int(name, value))

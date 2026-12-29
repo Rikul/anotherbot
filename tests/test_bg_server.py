@@ -5,7 +5,9 @@ import pytest
 from app.bg_server import start_server
 
 
-def _make_config(telegram_token=None, discord_token=None):
+def _make_config(
+    telegram_token=None, discord_token=None, slack_bot_token=None, slack_app_token=None
+):
     """Build a mock config that returns only the configured channels."""
     mock_config = MagicMock()
     mock_config.PROJECT_HOME = MagicMock()
@@ -22,6 +24,14 @@ def _make_config(telegram_token=None, discord_token=None):
         active["discord"] = True
         mock_config.discord.get.side_effect = lambda key, default=None: {
             "TOKEN": discord_token,
+        }.get(key, default)
+
+    if slack_bot_token:
+        active["slack"] = True
+        mock_config.slack.get.side_effect = lambda key, default=None: {
+            "BOT_TOKEN": slack_bot_token,
+            "APP_TOKEN": slack_app_token,
+            "ALLOW_FROM": [],
         }.get(key, default)
 
     mock_config.get.side_effect = lambda key: active.get(key)
@@ -397,3 +407,51 @@ async def test_sighup_requests_restart():
             signal.signal(signal.SIGHUP, previous)
 
     assert restart.requested()
+
+
+@pytest.mark.asyncio
+async def test_start_server_slack_only_starts_slack_agent():
+    mock_gather = AsyncMock()
+    mock_config = _make_config(slack_bot_token="xoxb-test", slack_app_token="xapp-test")
+
+    with (
+        patch("app.bg_server.config", mock_config),
+        patch("app.bg_server.os.chdir"),
+        patch("app.channels.slack.SlackChannel") as MockSC,
+        patch("app.bg_server.BackgroundAgent") as MockAgent,
+        patch("app.bg_server.ScheduledTasks"),
+        patch("app.bg_server.MessageQueue") as MockMQ,
+        patch("asyncio.gather", mock_gather),
+    ):
+        mock_sc = MockSC.return_value
+        mock_agent = MockAgent.return_value
+        mock_mq = MockMQ.return_value
+
+        await start_server()
+
+    MockSC.assert_called_once_with(
+        mock_mq, bot_token="xoxb-test", app_token="xapp-test", allow_from=[]
+    )
+    MockAgent.assert_called_once_with(mq=mock_mq, channel=mock_sc, max_iterations=ANY)
+    # tasks.run + slack run_polling + process_incoming + process_outgoing
+    assert len(mock_gather.call_args[0]) == 4
+    mock_sc.run_polling.assert_called_once()
+    mock_agent.process_incoming.assert_called_once()
+    mock_mq.process_outgoing.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_start_server_slack_missing_app_token_skips_channel():
+    mock_gather = AsyncMock()
+    mock_config = _make_config(slack_bot_token="xoxb-test")
+
+    with (
+        patch("app.bg_server.config", mock_config),
+        patch("app.bg_server.os.chdir"),
+        patch("app.channels.slack.SlackChannel") as MockSC,
+        patch("asyncio.gather", mock_gather),
+    ):
+        await start_server()
+
+    MockSC.assert_not_called()
+    mock_gather.assert_not_called()
