@@ -19,6 +19,10 @@ set -e
 
 run_app() {
     local dir
+    # A bot started by `restart` must not inherit the detach marker, or its own
+    # later `anbot.sh restart` (from its bash tool) would skip detaching and
+    # wait on itself.
+    unset _RESTART_DETACHED
     dir="$(dirname "$0")"
     PYTHONSAFEPATH=1 PYTHONPATH="$dir" exec uv run --project "$dir" -m app.main "$@"
 }
