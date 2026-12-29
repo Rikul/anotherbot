@@ -199,7 +199,7 @@ SLACK_APP_TOKEN=xapp-...             # app-level token with connections:write (S
 SLACK_ALLOW_FROM=U123ABC             # comma-separated Slack user IDs; empty = deny all
 ```
 
-For Slack, enable Socket Mode in the app settings, subscribe the bot to the `message.im` (and, for channels, `message.channels`) events, and give it the `chat:write` scope. Slash commands such as `/stop` reach the bot when typed as a message; to use them from Slack's own command menu, add each one under **Slash Commands** in the app settings.
+For Slack, enable Socket Mode in the app settings, subscribe the bot to the `message.im` (and, for channels, `message.channels`) events, and give it the `chat:write` scope. In channels the bot only answers messages that start with an @mention of it; in DMs it answers everything. Slash commands such as `/stop` reach the bot when typed as a message; to use them from Slack's own command menu, add each one under **Slash Commands** in the app settings.
 
 ```bash
 ./anbot.sh background

@@ -40,7 +40,8 @@ class SlackChannel(Channel):
 
     Only users in ``allow_from`` (Slack user IDs such as ``U123ABC``) may talk
     to the bot; an empty list allows nobody. Replies go to the conversation the
-    message came from; scheduled-task results go to the last active one.
+    message came from; scheduled-task results go to the last active one. In
+    channels the bot only answers messages that start with an @mention of it.
     """
 
     def __init__(
@@ -126,10 +127,21 @@ class SlackChannel(Channel):
             )
         )
 
-    async def _handle_message(self, event: dict, say) -> None:
-        """slack-bolt handler for message events (DMs and channels the bot is in)."""
+    async def _handle_message(self, event: dict, say, context=None) -> None:
+        """slack-bolt handler for message events (DMs and channels the bot is in).
+
+        Outside DMs only messages that start with an @mention of the bot count,
+        so channel chatter doesn't start turns and nobody there gets a refusal.
+        """
         if event.get("bot_id") or event.get("subtype") in _IGNORED_SUBTYPES:
             return
+
+        text = (event.get("text") or "").strip()
+        in_dm = event.get("channel_type", "im") == "im"
+        if not in_dm:
+            bot_user_id = (context or {}).get("bot_user_id")
+            if not bot_user_id or not text.startswith(f"<@{bot_user_id}>"):
+                return
 
         user_id = event.get("user", "")
         if not self._is_allowed(user_id):
@@ -137,7 +149,7 @@ class SlackChannel(Channel):
             await say(UNAUTHORIZED_REPLY)
             return
 
-        content = _LEADING_MENTION.sub("", (event.get("text") or "").strip())
+        content = _LEADING_MENTION.sub("", text)
         if not content:
             return
 
@@ -149,7 +161,8 @@ class SlackChannel(Channel):
         metadata = {"channel_id": channel_id}
 
         if content.startswith("/"):
-            cmd_name = content[1:].split(maxsplit=1)[0].lower()
+            parts = content[1:].split(maxsplit=1)
+            cmd_name = parts[0].lower() if parts else ""
             if await self._answer_inline(cmd_name, user_id, metadata):
                 return
 

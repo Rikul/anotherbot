@@ -414,6 +414,7 @@ name = "codecrafters-claude-code"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "aiohttp" },
     { name = "ddgs" },
     { name = "discord-py" },
     { name = "fastmcp" },
@@ -444,6 +445,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiohttp", specifier = ">=3.9" },
     { name = "ddgs", specifier = ">=9.14.1" },
     { name = "discord-py", specifier = ">=2.7.1" },
     { name = "fastmcp", specifier = ">=2.0" },

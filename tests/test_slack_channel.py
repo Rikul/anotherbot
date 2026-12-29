@@ -443,3 +443,75 @@ async def test_mentioned_stop_is_answered_inline():
 
     assert sc.has_stopped is True
     assert mq.incoming.empty()
+
+
+@pytest.mark.asyncio
+async def test_channel_message_without_mention_is_ignored():
+    sc, mq = make_slack_channel()
+    say = AsyncMock()
+
+    await sc._handle_message(
+        event={
+            "user": "U123",
+            "text": "just chatting",
+            "channel": "C456",
+            "channel_type": "channel",
+        },
+        say=say,
+        context={"bot_user_id": "UBOT1"},
+    )
+
+    assert mq.incoming.empty()
+    say.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_channel_message_mentioning_bot_is_enqueued():
+    sc, mq = make_slack_channel()
+
+    await sc._handle_message(
+        event={
+            "user": "U123",
+            "text": "<@UBOT1> hi",
+            "channel": "C456",
+            "channel_type": "channel",
+        },
+        say=AsyncMock(),
+        context={"bot_user_id": "UBOT1"},
+    )
+
+    msg = await mq.incoming.get()
+    assert msg.content == "hi"
+
+
+@pytest.mark.asyncio
+async def test_unauthorized_channel_chatter_gets_no_reply():
+    sc, mq = make_slack_channel()
+    say = AsyncMock()
+
+    await sc._handle_message(
+        event={
+            "user": "UOTHER",
+            "text": "hello all",
+            "channel": "C456",
+            "channel_type": "channel",
+        },
+        say=say,
+        context={"bot_user_id": "UBOT1"},
+    )
+
+    say.assert_not_called()
+    assert mq.incoming.empty()
+
+
+@pytest.mark.asyncio
+async def test_bare_slash_is_enqueued_not_crashing():
+    sc, mq = make_slack_channel()
+
+    await sc._handle_message(
+        event={"user": "U123", "text": "/", "channel": "D1", "channel_type": "im"},
+        say=AsyncMock(),
+    )
+
+    msg = await mq.incoming.get()
+    assert msg.content == "/"
