@@ -23,7 +23,7 @@ COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync --no-dev --frozen
 
 COPY app/ ./app/
-COPY run.sh restart.sh ./
+COPY anbot.sh ./
 
 # Data dir for SQLite DB, workspace, logs, mcp_servers.json and an optional .env
 ENV ANOTHERBOT_HOME=/data
@@ -53,4 +53,4 @@ ENV WEBSOCKET_PORT=8765
 
 EXPOSE 8765
 
-CMD ["bash", "run.sh", "background"]
+CMD ["bash", "anbot.sh", "background"]

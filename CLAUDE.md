@@ -11,16 +11,22 @@ This is a Python-based AI agent ("anotherbot") that uses an OpenAI-compatible AP
 ```bash
 # Run the CLI agent (interactive terminal UI; plain REPL when not a TTY).
 # There is no "cli" subcommand: no command means the CLI agent.
-./run.sh
+./anbot.sh
 
 # Run a single prompt and exit (-p always exits after the response)
-./run.sh -p "your prompt here"
+./anbot.sh -p "your prompt here"
 
 # Run with auto-approve (no permission prompts)
-./run.sh -p "your prompt" -y
+./anbot.sh -p "your prompt" -y
 
 # Quiet mode: no log messages on the console (still written to the log file)
-./run.sh -p "your prompt" -y -q
+./anbot.sh -p "your prompt" -y -q
+
+# Run the background server (Telegram / Discord / web UI)
+./anbot.sh background
+
+# Restart the running background server in place to load new code
+./anbot.sh restart
 
 # Run tests
 uv run pytest
@@ -87,7 +93,7 @@ Tool calls within a single LLM turn are dispatched in parallel via `asyncio.gath
 
 ### Command Line
 
-`parse_args()` (`app/main.py`) puts every option on the top-level parser; the only subcommand is `background`. With no command, `args.command` is set to `"cli"` and `main()` calls `run_cli()`. `-p`, `-y` and `-i` with `background` are a parser error; `-q`, `--trace` and `--tracedir` apply to both. `max_iterations` falls back to `MAX_ITERATIONS` when `-i` isn't given. `Dockerfile` and `restart.sh` run `run.sh background`.
+`parse_args()` (`app/main.py`) puts every option on the top-level parser; the only subcommand is `background`. With no command, `args.command` is set to `"cli"` and `main()` calls `run_cli()`. `-p`, `-y` and `-i` with `background` are a parser error; `-q`, `--trace` and `--tracedir` apply to both. `max_iterations` falls back to `MAX_ITERATIONS` when `-i` isn't given. `anbot.sh` (repo root, the only launcher script) runs `uv run -m app.main` with its arguments, except `anbot.sh restart`, which restarts the background server (see Restart); `Dockerfile` and `anbot.sh restart` run `anbot.sh background`.
 
 ### Terminal UI
 
@@ -149,9 +155,9 @@ On startup, `load_system_context()` (`app/infra/startup.py`) loads `app/core/sys
 
 ### Restart
 
-`/restart` (a `BackgroundAgent` command) and `SIGHUP` (sent by `restart.sh`) call `restart.request_restart()` (`app/infra/restart.py`). The SIGHUP handler is a plain `signal.signal` handler (`install_sighup_handler()`, not `loop.add_signal_handler`, which reverts to the fatal default when the loop closes) and stays installed through shutdown; `exec_restart()` sets SIGHUP to `SIG_IGN` before `execv` so no second HUP can kill the bot mid-restart. While a restart is pending nothing new starts: `process_incoming()` answers non-command messages with "Restarting, please send that again…" and `ScheduledTasks.run()` skips due tasks. `start_server()` waits (up to 300 s) for running turns — `process_incoming()` wraps each `agent_loop()` and `ScheduledTasks.run_task()` wraps each run in `restart.turn()` — and for every `MessageQueue` to be `outgoing_idle()` (queue empty and no delivery in flight), then cancels the channel tasks (waiting on each one, so uvicorn closes WebSockets with 1012) and returns. A scheduled run cancelled anyway is recorded as `cancelled` and keeps its slot. After the asyncio runner closes, `app/main.py` calls `restart.exec_restart()`: `uv sync --frozen --no-dev --inexact` (mirrors the image build), chdir back to the start directory, `os.execv(sys.orig_argv)`. The PID stays the same on purpose: killing the main process breaks Docker (PID 1) and supervisors that kill the process group, taking the restart script with it.
+`/restart` (a `BackgroundAgent` command) and `SIGHUP` (sent by `anbot.sh restart`) call `restart.request_restart()` (`app/infra/restart.py`). The SIGHUP handler is a plain `signal.signal` handler (`install_sighup_handler()`, not `loop.add_signal_handler`, which reverts to the fatal default when the loop closes) and stays installed through shutdown; `exec_restart()` sets SIGHUP to `SIG_IGN` before `execv` so no second HUP can kill the bot mid-restart. While a restart is pending nothing new starts: `process_incoming()` answers non-command messages with "Restarting, please send that again…" and `ScheduledTasks.run()` skips due tasks. `start_server()` waits (up to 300 s) for running turns — `process_incoming()` wraps each `agent_loop()` and `ScheduledTasks.run_task()` wraps each run in `restart.turn()` — and for every `MessageQueue` to be `outgoing_idle()` (queue empty and no delivery in flight), then cancels the channel tasks (waiting on each one, so uvicorn closes WebSockets with 1012) and returns. A scheduled run cancelled anyway is recorded as `cancelled` and keeps its slot. After the asyncio runner closes, `app/main.py` calls `restart.exec_restart()`: `uv sync --frozen --no-dev --inexact` (mirrors the image build), chdir back to the start directory, `os.execv(sys.orig_argv)`. The PID stays the same on purpose: killing the main process breaks Docker (PID 1) and supervisors that kill the process group, taking the restart command with it.
 
-`start_server()` writes the Python PID to `$ANOTHERBOT_HOME/background.pid` on every start. `restart.sh` detaches (`setsid nohup`, log in `$ANOTHERBOT_HOME/restart.log`), sends SIGHUP to that PID, then waits for the PID file's mtime to change (restarted) or the PID to exit (then it starts a new bot). If there is no valid PID file, it treats the bot as a pre-restart build: it finds it via `/proc` (the Docker image has no `ps`/`pgrep`), matching only a Python `app.main … background` process whose cwd is this data dir's `workspace`, stops it with SIGTERM and starts a new one.
+`start_server()` writes the Python PID to `$ANOTHERBOT_HOME/background.pid` on every start. `anbot.sh restart` detaches (re-running itself under `setsid nohup`, log in `$ANOTHERBOT_HOME/restart.log`), sends SIGHUP to that PID, then waits for the PID file's mtime to change (restarted) or the PID to exit (then it starts a new bot). If there is no valid PID file, it treats the bot as a pre-restart build: it finds it via `/proc` (the Docker image has no `ps`/`pgrep`), matching only a Python `app.main … background` process whose cwd is this data dir's `workspace`, stops it with SIGTERM and starts a new one.
 
 ### Message Queue
 

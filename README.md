@@ -48,14 +48,15 @@ A Python-based AI agent that can execute prompts, interact with the filesystem, 
 
 ```bash
 uv sync
-./run.sh                     # interactive terminal UI
-./run.sh -p "your prompt"    # one prompt, plain output, then exit
-./run.sh background          # Telegram / Discord / web UI server
+./anbot.sh                     # interactive terminal UI
+./anbot.sh -p "your prompt"    # one prompt, plain output, then exit
+./anbot.sh background          # Telegram / Discord / web UI server
+./anbot.sh restart             # restart a running server to load new code
 ```
 
 `background` needs at least one channel: set `WEBSOCKET_HOST=127.0.0.1` in `.env` for the web UI at `http://localhost:8765/`, and/or a Telegram or Discord token.
 
-To load new code (e.g. after a `git pull`) without stopping the bot, send `/restart` from any channel or run `./restart.sh` (the bot can run it itself). Either one lets running turns and scheduled tasks finish (new messages get a "send that again" reply meanwhile), then the process re-executes itself in place with the same PID — so it also works in Docker and under process supervisors — after running `uv sync` for any new dependencies. `restart.sh` returns immediately and logs to `$ANOTHERBOT_HOME/restart.log`; it starts the bot if none is running, and stops and restarts a bot from before this feature.
+To load new code (e.g. after a `git pull`) without stopping the bot, send `/restart` from any channel or run `./anbot.sh restart` (the bot can run it itself). Either one lets running turns and scheduled tasks finish (new messages get a "send that again" reply meanwhile), then the process re-executes itself in place with the same PID — so it also works in Docker and under process supervisors — after running `uv sync` for any new dependencies. `anbot.sh restart` returns immediately and logs to `$ANOTHERBOT_HOME/restart.log`; it starts the bot if none is running, and stops and restarts a bot from before this feature.
 
 ## Configuration
 
@@ -92,8 +93,9 @@ Message history and conversations are stored in `$ANOTHERBOT_HOME/app.db` (SQLit
 ## Usage
 
 ```bash
-./run.sh [options]                # CLI agent: interactive terminal UI, or one prompt with -p
-./run.sh [options] background     # Telegram / Discord / web UI server
+./anbot.sh [options]                # CLI agent: interactive terminal UI, or one prompt with -p
+./anbot.sh [options] background     # Telegram / Discord / web UI server
+./anbot.sh restart                  # restart the running background server
 
 # Options
 -p, --prompt          Run this prompt once, print the reply as plain text and exit
@@ -105,27 +107,27 @@ Message history and conversations are stored in `$ANOTHERBOT_HOME/app.db` (SQLit
 --tracedir DIR        Trace output directory (default: $ANOTHERBOT_HOME/trace)
 ```
 
-There is no `cli` subcommand: running without a command starts the CLI agent. `-p`, `-y` and `-i` apply to the CLI agent only and are rejected with `background`; `-q`, `--trace` and `--tracedir` work with both. Options go before `background` (e.g. `./run.sh -q background`).
+There is no `cli` subcommand: running without a command starts the CLI agent. `-p`, `-y` and `-i` apply to the CLI agent only and are rejected with `background`; `-q`, `--trace` and `--tracedir` work with both. Options go before `background` (e.g. `./anbot.sh -q background`).
 
 ### Examples
 
 ```bash
 # Interactive terminal UI
-./run.sh
+./anbot.sh
 
 # Terminal UI with tools auto-approved (toggle later with Shift+Tab or /yolo)
-./run.sh -y
+./anbot.sh -y
 
 # Single-shot, auto-approved
-./run.sh -p "Create a hello world script" -y
+./anbot.sh -p "Create a hello world script" -y
 
 # Quiet, auto-approved (only the agent's output on the console)
-./run.sh -p "Summarize this repo" -y -q
+./anbot.sh -p "Summarize this repo" -y -q
 ```
 
 ### Terminal UI
 
-`./run.sh` in a terminal opens a full-screen TUI: it takes over the whole terminal window (the terminal's alternate screen), not the OS window. The conversation so far fills the screen (scrollable), the input box sits at the bottom between two rules, and a status bar sits under it. While a turn runs, a spinner line shows the elapsed time and the running tool, and you can already type your next message: Enter queues it for after the turn. On exit the terminal's previous contents come back. Each directory has its own conversation: the CLI resumes the conversation last used from the CLI in the current directory (switching with `/load` and sending a message there moves that conversation to this directory), and in a directory it hasn't been used in it opens your most recent CLI conversation, as before. When input or output is not a terminal it falls back to a plain line-by-line REPL, and `-p` always prints plain text.
+`./anbot.sh` in a terminal opens a full-screen TUI: it takes over the whole terminal window (the terminal's alternate screen), not the OS window. The conversation so far fills the screen (scrollable), the input box sits at the bottom between two rules, and a status bar sits under it. While a turn runs, a spinner line shows the elapsed time and the running tool, and you can already type your next message: Enter queues it for after the turn. On exit the terminal's previous contents come back. Each directory has its own conversation: the CLI resumes the conversation last used from the CLI in the current directory (switching with `/load` and sending a message there moves that conversation to this directory), and in a directory it hasn't been used in it opens your most recent CLI conversation, as before. When input or output is not a terminal it falls back to a plain line-by-line REPL, and `-p` always prints plain text.
 
 | Key / input | Action |
 |---|---|
@@ -155,7 +157,7 @@ The background agent can serve a browser-based chat UI on the same port as the W
 
 ```bash
 # Start the background server with the web channel enabled
-WEBSOCKET_HOST=127.0.0.1 WEBSOCKET_PORT=8765 LLM_API_KEY=... ./run.sh background
+WEBSOCKET_HOST=127.0.0.1 WEBSOCKET_PORT=8765 LLM_API_KEY=... ./anbot.sh background
 ```
 
 Then open `http://localhost:8765/` in a browser.
@@ -190,7 +192,7 @@ DISCORD_ALLOW_FROM=                  # comma-separated user IDs; empty = allow a
 ```
 
 ```bash
-./run.sh background
+./anbot.sh background
 ```
 
 Each channel gets its own message queue and agent. Scheduled task results are delivered to the channel the task was created from; if no context is available, the Discord bot owner is DM'd.
