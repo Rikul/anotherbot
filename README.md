@@ -188,7 +188,7 @@ uv sync --extra desktop   # once: pywebview (plus Qt WebEngine on Linux)
 ./run.sh desktop
 ```
 
-Opens the web UI in a native window (WebView2 on Windows, WKWebView on macOS, Qt WebEngine on Linux) using [pywebview](https://pywebview.flowrl.com/). It starts its own web-only server on a free `127.0.0.1` port with a random password made for this launch, and the window logs itself in, so there is nothing to configure beyond `LLM_API_KEY` and nothing for other local programs or web pages to connect to. Closing the window stops the server. Telegram and Discord are not started (run `background` for those); conversations, memories and settings are shared with every other mode through `$ANOTHERBOT_HOME`. On Linux, Qt needs the usual desktop libraries (e.g. `libegl1`, `libxkbcommon0`, `libnss3`).
+Opens the web UI in a native window (WebView2 on Windows, WKWebView on macOS, Qt WebEngine on Linux) using [pywebview](https://pywebview.flowrl.com/). It starts its own web-only server on a free `127.0.0.1` port with a random password made for this launch, and the window logs itself in, so there is nothing to configure beyond `LLM_API_KEY` and nothing for other local programs or web pages to connect to. Closing the window stops the server. Telegram, Discord and the task scheduler are not started (run `background` for those; tasks added from the desktop app run there); conversations, memories and settings are shared with every other mode through `$ANOTHERBOT_HOME`. On Linux, Qt needs the usual desktop libraries (e.g. `libegl1`, `libxkbcommon0`, `libnss3`).
 
 ### Background Agent (Telegram / Discord)
 

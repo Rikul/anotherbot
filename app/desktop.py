@@ -178,11 +178,17 @@ def run_desktop(main: Callable[..., Coroutine]) -> None:
     )
 
     def on_loaded() -> None:
-        # The login page: on start, and after the header's logout button.
+        # The login page: on start, and after the header's logout button. The
+        # password is never shown, so a logged-out window would be stuck:
+        # logging straight back in is deliberate.
         if urlsplit(window.get_current_url() or "").path == "/login":
             window.evaluate_js(login_script(settings.password))
 
     window.events.loaded += on_loaded
+    if not server.is_alive():
+        # It stopped before the window existed, so on_server_exit couldn't close it.
+        print("The desktop app's server stopped; see the log.", file=sys.stderr)
+        raise SystemExit(1)
     log.info("Desktop window open on %s", base_url)
     try:
         # Linux: the desktop extra installs Qt; don't try GTK first.

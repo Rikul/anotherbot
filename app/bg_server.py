@@ -165,8 +165,9 @@ async def start_server(desktop_web: WebSettings | None = None) -> None:
     logging an error) if no channel is usable.
 
     With ``desktop_web`` (the desktop app, ``app.desktop``) only the web channel
-    runs, with those settings: a Telegram or Discord bot would clash with a
-    background server using the same token. It runs in a worker thread there,
+    runs, with those settings, and no task scheduler: a Telegram or Discord bot
+    would clash with a background server using the same token, and two
+    schedulers on one database would both run each due task. It runs in a worker thread there,
     so it writes no PID file (``restart.sh`` must not signal the desktop app)
     and installs no SIGHUP handler (only the main thread can).
     """
@@ -187,11 +188,18 @@ async def start_server(desktop_web: WebSettings | None = None) -> None:
         log.error("No channels configured, exiting...")
         return
 
-    channels = {name: ch for name, (ch, _, _) in active_channels.items()}
     mqs = {name: mq for name, (_, _, mq) in active_channels.items()}
-    tasks = ScheduledTasks(mqs=mqs, channels=channels)
-
-    coros = [tasks.run()]
+    coros = []
+    if desktop_web is None:
+        # The desktop app runs no scheduler: a background server on the same
+        # data dir would run each due task too, and one meant for Telegram or
+        # Discord would be run (and a one-shot deleted) with no channel for it.
+        coros.append(
+            ScheduledTasks(
+                mqs=mqs,
+                channels={name: ch for name, (ch, _, _) in active_channels.items()},
+            ).run()
+        )
     for ch, agent, mq in active_channels.values():
         coros += [ch.run_polling(), agent.process_incoming(), mq.process_outgoing()]
 

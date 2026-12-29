@@ -420,7 +420,7 @@ def test_web_settings_replace_the_configured_web_channel(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_desktop_server_runs_only_the_web_channel(monkeypatch):
-    """No bots (their tokens would clash with a background server), no PID file, no SIGHUP."""
+    """No bots or scheduler (they'd clash with a background server), no PID file, no SIGHUP."""
     from app.bg_server import WebSettings
 
     mock_config = _make_config(telegram_token="t", discord_token="d")
@@ -431,7 +431,7 @@ async def test_desktop_server_runs_only_the_web_channel(monkeypatch):
         patch("app.bg_server.telegram_channel_agent") as tg,
         patch("app.bg_server.discord_channel_agent") as dc,
         patch("app.bg_server.web_channel_agent", return_value=web) as wc,
-        patch("app.bg_server.ScheduledTasks"),
+        patch("app.bg_server.ScheduledTasks") as scheduler,
         patch("app.bg_server._write_pid_file") as pid,
         patch("app.bg_server.restart.install_sighup_handler") as sighup,
         patch("asyncio.gather", AsyncMock()),
@@ -444,6 +444,7 @@ async def test_desktop_server_runs_only_the_web_channel(monkeypatch):
     dc.assert_not_called()
     pid.assert_not_called()
     sighup.assert_not_called()
+    scheduler.assert_not_called()  # the background server's job
 
 
 @pytest.mark.asyncio
