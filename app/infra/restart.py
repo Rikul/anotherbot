@@ -1,7 +1,7 @@
 """In-place restart of the background server.
 
 A restart is requested by the ``/restart`` command or by ``SIGHUP`` (which
-``restart.sh`` sends). ``start_server()`` then waits for running agent turns
+``anbot.sh restart`` sends). ``start_server()`` then waits for running agent turns
 to finish, lets queued replies go out, and returns; ``app.main`` re-executes
 the same command line in the same process (``os.execv``). Keeping the PID
 matters: killing the main process and starting a new one fails in Docker
@@ -25,7 +25,7 @@ from .app_logging import log
 
 # Repo root (holds pyproject.toml); `uv sync` runs against it before re-exec.
 PROJECT_DIR = Path(__file__).resolve().parents[2]
-# start_server() chdirs into the workspace; run.sh may have set a relative
+# start_server() chdirs into the workspace; anbot.sh may have set a relative
 # PYTHONPATH, so the new process must start from the original directory.
 START_CWD = os.getcwd()
 
