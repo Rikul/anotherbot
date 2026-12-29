@@ -168,7 +168,7 @@ async def start_server(desktop_web: WebSettings | None = None) -> None:
     runs, with those settings, and no task scheduler: a Telegram or Discord bot
     would clash with a background server using the same token, and two
     schedulers on one database would both run each due task. It runs in a worker thread there,
-    so it writes no PID file (``restart.sh`` must not signal the desktop app)
+    so it writes no PID file (``anbot.sh restart`` must not signal the desktop app)
     and installs no SIGHUP handler (only the main thread can).
     """
     log.info("Starting server...")

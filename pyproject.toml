@@ -20,7 +20,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# ./run.sh desktop (app/desktop.py). Linux has no built-in web view, so use Qt WebEngine there.
+# ./anbot.sh desktop (app/desktop.py). Linux has no built-in web view, so use Qt WebEngine there.
 desktop = [
     "pywebview>=6.2; sys_platform != 'linux'",
     "pywebview[qt]>=6.2; sys_platform == 'linux'",

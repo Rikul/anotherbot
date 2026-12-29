@@ -1,6 +1,6 @@
 """Desktop app: the web UI in a native window (pywebview).
 
-``./run.sh desktop`` starts its own web-only server on a free loopback port,
+``./anbot.sh desktop`` starts its own web-only server on a free loopback port,
 with a random password made for this launch, and opens the UI in a native
 window (WebView2 on Windows, WKWebView on macOS, Qt WebEngine on Linux). The
 window logs itself in, so the user never sees the password, while other local
