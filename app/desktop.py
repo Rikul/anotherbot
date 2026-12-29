@@ -35,8 +35,9 @@ HOST = "127.0.0.1"
 WINDOW_TITLE = "anotherbot"
 # How long to wait for the server (imports, MCP servers) before giving up.
 READY_TIMEOUT_SECS = 120
-# How long closing the window waits for the server to shut down.
-STOP_TIMEOUT_SECS = 15
+# How long closing the window waits for the server to shut down (channels get
+# up to 15 s in start_server, then MCP servers and trace files are closed).
+STOP_TIMEOUT_SECS = 30
 
 INSTALL_HINT = (
     "The desktop app needs pywebview. Install it with:\n"
@@ -136,6 +137,42 @@ class ServerThread:
             except RuntimeError:
                 pass  # the loop closed in the meantime
         self.thread.join(timeout)
+        if self.thread.is_alive():
+            log.warning(
+                "Desktop server still shutting down after %ss; exiting", timeout
+            )
+
+
+def is_own_login_page(url: str | None, base_url: str) -> bool:
+    """Whether ``url`` is this launch's server's login page (scheme, host, port and path)."""
+    own, page = urlsplit(base_url), urlsplit(url or "")
+    return (page.scheme, page.netloc, page.path) == (own.scheme, own.netloc, "/login")
+
+
+def _show_window(webview, settings: WebSettings, base_url: str, server, keep) -> None:
+    """Create the window, hand it to ``keep``, and run the GUI until it closes."""
+    # Export and trajectory downloads are links to the server.
+    webview.settings["ALLOW_DOWNLOADS"] = True
+    window = webview.create_window(
+        WINDOW_TITLE, f"{base_url}/login", width=1100, height=800, min_size=(480, 400)
+    )
+    keep(window)
+
+    def on_loaded() -> None:
+        # The login page: on start, and after the header's logout button. The
+        # password is never shown, so a logged-out window would be stuck:
+        # logging straight back in is deliberate. Only ever to our own server.
+        if is_own_login_page(window.get_current_url(), base_url):
+            window.evaluate_js(login_script(settings.password))
+
+    window.events.loaded += on_loaded
+    if not server.is_alive():
+        # It stopped before the window existed, so on_server_exit couldn't close it.
+        print("The desktop app's server stopped; see the log.", file=sys.stderr)
+        raise SystemExit(1)
+    log.info("Desktop window open on %s", base_url)
+    # Linux: the desktop extra installs Qt; don't try GTK first.
+    webview.start(gui="qt" if sys.platform.startswith("linux") else None)
 
 
 def run_desktop(main: Callable[..., Coroutine]) -> None:
@@ -150,11 +187,11 @@ def run_desktop(main: Callable[..., Coroutine]) -> None:
         host=HOST, port=free_port(), password=secrets.token_urlsafe(32)
     )
     base_url = f"http://{settings.host}:{settings.port}"
-    window = None
+    windows = []  # the window, once it exists
 
     def on_server_exit() -> None:
         # /restart, or a crash: close the window so app.main can act on it
-        if window is not None:
+        for window in windows:
             try:
                 window.destroy()
             except Exception:  # pylint: disable=broad-exception-caught  # window may already be gone
@@ -171,28 +208,8 @@ def run_desktop(main: Callable[..., Coroutine]) -> None:
         )
         raise SystemExit(1)
 
-    # Export and trajectory downloads are links to the server.
-    webview.settings["ALLOW_DOWNLOADS"] = True
-    window = webview.create_window(
-        WINDOW_TITLE, f"{base_url}/login", width=1100, height=800, min_size=(480, 400)
-    )
-
-    def on_loaded() -> None:
-        # The login page: on start, and after the header's logout button. The
-        # password is never shown, so a logged-out window would be stuck:
-        # logging straight back in is deliberate.
-        if urlsplit(window.get_current_url() or "").path == "/login":
-            window.evaluate_js(login_script(settings.password))
-
-    window.events.loaded += on_loaded
-    if not server.is_alive():
-        # It stopped before the window existed, so on_server_exit couldn't close it.
-        print("The desktop app's server stopped; see the log.", file=sys.stderr)
-        raise SystemExit(1)
-    log.info("Desktop window open on %s", base_url)
     try:
-        # Linux: the desktop extra installs Qt; don't try GTK first.
-        webview.start(gui="qt" if sys.platform.startswith("linux") else None)
+        _show_window(webview, settings, base_url, server, windows.append)
     finally:
         server.stop()
     if server.error is not None:

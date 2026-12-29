@@ -7,7 +7,13 @@ import socket
 import threading
 
 from app.bg_server import WebSettings
-from app.desktop import ServerThread, free_port, login_script, wait_until_serving
+from app.desktop import (
+    ServerThread,
+    free_port,
+    is_own_login_page,
+    login_script,
+    wait_until_serving,
+)
 
 
 def test_free_port_can_be_bound():
@@ -84,3 +90,13 @@ def test_server_thread_records_a_crash_and_reports_exit():
     server.thread.join(5)
     assert exited.is_set()
     assert isinstance(server.error, RuntimeError)
+
+
+def test_login_is_only_sent_to_our_own_server():
+    base = "http://127.0.0.1:4321"
+    assert is_own_login_page("http://127.0.0.1:4321/login", base)
+    assert is_own_login_page("http://127.0.0.1:4321/login?next=/", base)
+    assert not is_own_login_page("http://127.0.0.1:4322/login", base)
+    assert not is_own_login_page("https://example.com/login", base)
+    assert not is_own_login_page("http://127.0.0.1:4321/", base)
+    assert not is_own_login_page(None, base)
