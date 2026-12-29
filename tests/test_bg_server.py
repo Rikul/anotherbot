@@ -483,3 +483,44 @@ async def test_cancelled_server_waits_for_channels_to_shut_down():
         with pytest.raises(asyncio.CancelledError):
             await server
     assert finished == [True]
+
+
+@pytest.mark.asyncio
+async def test_shutdown_wait_is_bounded(monkeypatch):
+    """A channel that ignores cancellation can't hang start_server's shutdown."""
+    import asyncio
+
+    from app.bg_server import WebSettings
+
+    release = asyncio.Event()
+
+    async def stubborn():
+        while not release.is_set():
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                pass  # ignores the cancel
+
+    web = (MagicMock(), MagicMock(), MagicMock())
+    web[0].run_polling = stubborn
+    web[1].process_incoming = AsyncMock()
+    web[2].process_outgoing = AsyncMock()
+    real_wait = asyncio.wait
+
+    async def short_wait(fs, timeout=None, **kw):
+        return await real_wait(fs, timeout=0.1 if timeout else None, **kw)
+
+    with (
+        patch("app.bg_server.os.chdir"),
+        patch("app.bg_server.web_channel_agent", return_value=web),
+        patch("app.bg_server.asyncio.wait", short_wait),
+    ):
+        server = asyncio.ensure_future(
+            start_server(desktop_web=WebSettings("127.0.0.1", 1, "p"))
+        )
+        await asyncio.sleep(0.05)
+        server.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(server, 2)
+    release.set()
+    await asyncio.sleep(0)

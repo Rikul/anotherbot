@@ -69,12 +69,15 @@ def wait_until_serving(
     url: str, alive: Callable[[], bool], timeout: float = READY_TIMEOUT_SECS
 ) -> bool:
     """Poll ``url`` until it answers; False if ``alive()`` turns false or time runs out."""
+    # Straight to loopback: an HTTP(S)_PROXY from the environment would answer
+    # (or hang) in the server's place.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if not alive():
             return False
         try:
-            with urllib.request.urlopen(url, timeout=2):
+            with opener.open(url, timeout=2):
                 return True
         except urllib.error.HTTPError:
             return True  # the server answered, just not with 2xx

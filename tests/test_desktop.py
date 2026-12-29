@@ -32,7 +32,12 @@ def test_login_script_quotes_the_password():
     assert "/api/login" in script and "location.replace('/')" in script
 
 
-def test_wait_until_serving_sees_a_server_and_any_status():
+def test_wait_until_serving_sees_a_server_and_any_status(monkeypatch):
+    # A proxy from the environment must not be asked in the server's place.
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+
     class NotFound(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(404)

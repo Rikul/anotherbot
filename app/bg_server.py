@@ -232,13 +232,11 @@ async def start_server(desktop_web: WebSettings | None = None) -> None:
         restart_wait.cancel()
         server.cancel()
         # Let the channels finish shutting down (uvicorn closes its WebSockets)
-        # before the event loop cancels whatever is left: the desktop app stops
-        # the server this way when its window closes. Awaiting the gather also
-        # stops it logging "exception was never retrieved".
-        with contextlib.suppress(asyncio.CancelledError, Exception):
-            await server
-        if children:
-            await asyncio.wait(children, timeout=15)
+        # before the event loop cancels whatever is left, for at most 15 s: the
+        # desktop app stops the server this way when its window closes.
+        await asyncio.wait({server, *children}, timeout=15)
+        if server.done() and not server.cancelled():
+            server.exception()  # retrieved, so it isn't logged as never retrieved
         # On restart the handler stays until exec_restart(), so a second
         # SIGHUP during shutdown can't kill the bot.
         if previous_sighup is not None and not restart.requested():
