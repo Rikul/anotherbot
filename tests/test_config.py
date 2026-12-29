@@ -219,3 +219,23 @@ def test_web_password_env_is_top_level_and_does_not_enable_web(monkeypatch):
     config.load()
     assert config.get("web_password") == "s3cret"
     assert config.get("websocket") is None  # only WEBSOCKET_* enables the web channel
+
+
+# --- Slack ---
+
+
+def test_slack_env_vars(monkeypatch):
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-abc")
+    monkeypatch.setenv("SLACK_APP_TOKEN", "xapp-xyz")
+    monkeypatch.setenv("SLACK_ALLOW_FROM", "U123, U456,")
+    config.load()
+    assert config.get("slack") == {
+        "BOT_TOKEN": "xoxb-abc",
+        "APP_TOKEN": "xapp-xyz",
+        "ALLOW_FROM": ["U123", "U456"],
+    }
+
+
+def test_slack_section_absent_without_env_vars():
+    config.load()
+    assert config.get("slack") is None

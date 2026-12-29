@@ -1,4 +1,4 @@
-"""The ``Channel`` interface every chat front end (Telegram, Discord, web) implements."""
+"""The ``Channel`` interface every chat front end (Telegram, Discord, Slack, web) implements."""
 
 from abc import ABC, abstractmethod
 from enum import Enum
@@ -10,6 +10,7 @@ class ChannelType(Enum):
     CLI = "cli"
     TELEGRAM = "telegram"
     DISCORD = "discord"
+    SLACK = "slack"
     WEB = "web"
 
 

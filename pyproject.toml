@@ -17,6 +17,7 @@ dependencies = [
     "python-multipart>=0.0.30",
     "prompt-toolkit>=3.0.50",
     "rich>=14.0",
+    "slack-bolt>=1.18.0",
 ]
 
 [dependency-groups]

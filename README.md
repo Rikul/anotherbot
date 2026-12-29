@@ -7,6 +7,7 @@ A Python-based AI agent that can execute prompts, interact with the filesystem, 
 - **Web UI**: Browser-based chat interface (plain HTML/CSS/JS in `app/channels/frontend/`, talking to a Starlette + uvicorn JSON/WebSocket API) — dark/light theme, collapsible conversation sidebar, full conversation history
 - **Telegram Integration**: Built-in Telegram bot — receive messages, respond, run tools, deliver results
 - **Discord Integration**: Discord bot — same agent loop, per-channel message isolation, owner DM fallback for scheduled tasks
+- **Slack Integration**: Slack bot over Socket Mode — no public webhook needed
 - **Scheduled Tasks**: SQLite-backed task scheduler — run prompts on a recurring or one-shot schedule and deliver results to a channel
 - **MCP Servers**: Connect any [Model Context Protocol](https://modelcontextprotocol.io) server via `mcp_servers.json` — tools are auto-discovered and available alongside built-ins
 - **Tool Calling**: File I/O, shell commands, web fetch, web search (text/images/video/news/books), calculator, Hacker News, todo list
@@ -34,7 +35,7 @@ A Python-based AI agent that can execute prompts, interact with the filesystem, 
    WEB_PASSWORD=pick-a-long-password    # login for the web UI
    ```
 
-   Optionally set `TELEGRAM_BOT_TOKEN` / `DISCORD_BOT_TOKEN` (and their `*_ALLOW_FROM`) to enable those channels. See [Configuration](#configuration) for all variables.
+   Optionally set `TELEGRAM_BOT_TOKEN` / `DISCORD_BOT_TOKEN` / `SLACK_BOT_TOKEN` + `SLACK_APP_TOKEN` (and their `*_ALLOW_FROM`) to enable those channels. See [Configuration](#configuration) for all variables.
 
 3. Build and start it:
 
@@ -50,11 +51,11 @@ A Python-based AI agent that can execute prompts, interact with the filesystem, 
 uv sync
 ./anbot.sh                     # interactive terminal UI
 ./anbot.sh -p "your prompt"    # one prompt, plain output, then exit
-./anbot.sh background          # Telegram / Discord / web UI server
+./anbot.sh background          # Telegram / Discord / Slack / web UI server
 ./anbot.sh restart             # restart a running server to load new code
 ```
 
-`background` needs at least one channel: set `WEBSOCKET_HOST=127.0.0.1` in `.env` for the web UI at `http://localhost:8765/`, and/or a Telegram or Discord token.
+`background` needs at least one channel: set `WEBSOCKET_HOST=127.0.0.1` in `.env` for the web UI at `http://localhost:8765/`, and/or a Telegram, Discord or Slack token.
 
 To load new code (e.g. after a `git pull`) without stopping the bot, send `/restart` from any channel or run `./anbot.sh restart` (the bot can run it itself). Either one lets running turns and scheduled tasks finish (new messages get a "send that again" reply meanwhile), then the process re-executes itself in place with the same PID — so it also works in Docker and under process supervisors — after running `uv sync` for any new dependencies. `anbot.sh restart` returns immediately and logs to `$ANOTHERBOT_HOME/restart.log`; it starts the bot if none is running, and stops and restarts a bot from before this feature.
 
@@ -81,6 +82,9 @@ cp app/.env.example .env   # then set LLM_API_KEY
 | `TELEGRAM_ALLOW_FROM` | — | Comma-separated Telegram user IDs |
 | `DISCORD_BOT_TOKEN` | — | Discord bot token |
 | `DISCORD_ALLOW_FROM` | — | Comma-separated Discord user IDs (empty = allow all) |
+| `SLACK_BOT_TOKEN` | — | Slack bot token (`xoxb-...`); needs `SLACK_APP_TOKEN` too |
+| `SLACK_APP_TOKEN` | — | Slack app-level token (`xapp-...`) with the `connections:write` scope, for Socket Mode |
+| `SLACK_ALLOW_FROM` | — | Comma-separated Slack user IDs such as `U123ABC` (empty = deny all) |
 | `WEBSOCKET_HOST` | — | Bind host for the web UI; setting it enables the web channel (`0.0.0.0` in Docker) |
 | `WEBSOCKET_PORT` | `8765` | Port for the web UI + WebSocket |
 | `WEB_PASSWORD` | — | Web UI login password. Required when `WEBSOCKET_HOST` isn't localhost; without it the web channel is disabled |
@@ -94,7 +98,7 @@ Message history and conversations are stored in `$ANOTHERBOT_HOME/app.db` (SQLit
 
 ```bash
 ./anbot.sh [options]                # CLI agent: interactive terminal UI, or one prompt with -p
-./anbot.sh [options] background     # Telegram / Discord / web UI server
+./anbot.sh [options] background     # Telegram / Discord / Slack / web UI server
 ./anbot.sh restart                  # restart the running background server
 
 # Options
@@ -179,9 +183,9 @@ The UI is static HTML/CSS/JS in `app/channels/frontend/` (no build step), served
 - **Stop** button next to Send while the agent is working (same as `/stop`): the agent finishes its current step — model call or tool batch — then stops
 - All other slash commands (`/model`, `/load`, `/fork`, `/rename`, `/export`, `/delete`) forwarded to the agent
 
-### Background Agent (Telegram / Discord)
+### Background Agent (Telegram / Discord / Slack)
 
-Configure one or both channels in `.env`:
+Configure one or more channels in `.env`:
 
 ```env
 TELEGRAM_BOT_TOKEN=123456:ABC-your-bot-token
@@ -189,7 +193,13 @@ TELEGRAM_ALLOW_FROM=123456789        # comma-separated user IDs
 
 DISCORD_BOT_TOKEN=your-discord-bot-token
 DISCORD_ALLOW_FROM=                  # comma-separated user IDs; empty = allow all
+
+SLACK_BOT_TOKEN=xoxb-...             # bot token (OAuth & Permissions)
+SLACK_APP_TOKEN=xapp-...             # app-level token with connections:write (Socket Mode)
+SLACK_ALLOW_FROM=U123ABC             # comma-separated Slack user IDs; empty = deny all
 ```
+
+For Slack, enable Socket Mode in the app settings, subscribe the bot to the `message.im` (and, for channels, `message.channels`) events, and give it the `chat:write` scope. Slash commands such as `/stop` reach the bot when typed as a message; to use them from Slack's own command menu, add each one under **Slash Commands** in the app settings.
 
 ```bash
 ./anbot.sh background
@@ -373,6 +383,18 @@ docker run -d \
   anotherbot
 ```
 
+### Run — Slack
+
+```bash
+docker run -d \
+  -e LLM_API_KEY=sk-... \
+  -e SLACK_BOT_TOKEN=xoxb-... \
+  -e SLACK_APP_TOKEN=xapp-... \
+  -e SLACK_ALLOW_FROM=U123ABC \
+  -v anotherbot-data:/data \
+  anotherbot
+```
+
 ### Run — all channels at once
 
 ```bash
@@ -409,12 +431,15 @@ docker run -d \
 | `TELEGRAM_ALLOW_FROM` | — | Comma-separated Telegram user IDs (empty = allow all) |
 | `DISCORD_BOT_TOKEN` | — | Discord bot token from developer portal |
 | `DISCORD_ALLOW_FROM` | — | Comma-separated Discord user IDs (empty = allow all) |
+| `SLACK_BOT_TOKEN` | — | Slack bot token (`xoxb-...`) |
+| `SLACK_APP_TOKEN` | — | Slack app-level token (`xapp-...`) with `connections:write`, for Socket Mode |
+| `SLACK_ALLOW_FROM` | — | Comma-separated Slack user IDs (empty = deny all) |
 | `LLM_BASE_URL` | no | API base URL (default: `https://openrouter.ai/api/v1`) |
 | `LLM_MODEL` | no | Model string (default: `deepseek/deepseek-v4.1-flash`) |
 | `MAX_ITERATIONS` | no | Max agentic loop iterations (default: `250`) |
 | `ANOTHERBOT_HOME` | no | Data directory for DB and workspace (default: `/data` in container) |
 
-At least one channel must be usable or the server will exit: the web UI (`WEBSOCKET_HOST` plus `WEB_PASSWORD` in Docker), `TELEGRAM_BOT_TOKEN`, or `DISCORD_BOT_TOKEN`. The image always sets `WEBSOCKET_HOST=0.0.0.0`; a Telegram/Discord-only container without `WEB_PASSWORD` just logs that the web channel is disabled.
+At least one channel must be usable or the server will exit: the web UI (`WEBSOCKET_HOST` plus `WEB_PASSWORD` in Docker), `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`, or `SLACK_BOT_TOKEN` plus `SLACK_APP_TOKEN`. The image always sets `WEBSOCKET_HOST=0.0.0.0`; a bot-only container without `WEB_PASSWORD` just logs that the web channel is disabled.
 
 The `/data` volume persists the SQLite database, logs and workspace across restarts. Instead of `-e` flags you can put a `.env` file in the volume (`/data/.env`) or use `docker run --env-file .env`; variables passed with `-e` take precedence. `.env` files are excluded from the image by `.dockerignore`.
 
