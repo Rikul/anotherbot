@@ -96,6 +96,7 @@ Message history and conversations are stored in `$ANOTHERBOT_HOME/app.db` (SQLit
 ```bash
 ./anbot.sh [options]                # CLI agent: interactive terminal UI, or one prompt with -p
 ./anbot.sh [options] background     # Telegram / Discord / web UI server
+./anbot.sh [options] desktop        # web UI in a desktop window (see Desktop App)
 ./anbot.sh restart                  # restart the running background server
 
 # Options
@@ -108,7 +109,7 @@ Message history and conversations are stored in `$ANOTHERBOT_HOME/app.db` (SQLit
 --tracedir DIR        Trace output directory (default: $ANOTHERBOT_HOME/trace)
 ```
 
-There is no `cli` subcommand: running without a command starts the CLI agent. `-p`, `-y` and `-i` apply to the CLI agent only and are rejected with `background`; `-q`, `--trace` and `--tracedir` work with both. Options go before `background` (e.g. `./anbot.sh -q background`).
+There is no `cli` subcommand: running without a command starts the CLI agent. `-p`, `-y` and `-i` apply to the CLI agent only and are rejected with `background` and `desktop`; `-q`, `--trace` and `--tracedir` work with all of them. Options go before `background` (e.g. `./anbot.sh -q background`).
 
 ### Examples
 
@@ -179,6 +180,15 @@ The UI is static HTML/CSS/JS in `app/channels/frontend/` (no build step), served
 - `/help`, `/status`, `/whoami`, `/stop` answered instantly without an LLM call
 - **Stop** button next to Send while the agent is working (same as `/stop`): the agent finishes its current step — model call or tool batch — then stops
 - All other slash commands (`/model`, `/load`, `/fork`, `/rename`, `/export`, `/delete`) forwarded to the agent
+
+### Desktop App
+
+```bash
+uv sync --extra desktop   # once: pywebview (plus Qt WebEngine on Linux)
+./run.sh desktop
+```
+
+Opens the web UI in a native window (WebView2 on Windows, WKWebView on macOS, Qt WebEngine on Linux) using [pywebview](https://pywebview.flowrl.com/). It starts its own web-only server on a free `127.0.0.1` port with a random password made for this launch, and the window logs itself in, so there is nothing to configure beyond `LLM_API_KEY` and nothing for other local programs or web pages to connect to. Closing the window stops the server. Telegram and Discord are not started (run `background` for those); conversations, memories and settings are shared with every other mode through `$ANOTHERBOT_HOME`. On Linux, Qt needs the usual desktop libraries (e.g. `libegl1`, `libxkbcommon0`, `libnss3`).
 
 ### Background Agent (Telegram / Discord)
 

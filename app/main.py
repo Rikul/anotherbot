@@ -1,4 +1,4 @@
-"""Entry point: ``python -m app.main {cli,background}``."""
+"""Entry point: ``python -m app.main [background|desktop]``."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import sqlite3
 from pathlib import Path
 
 from . import config
-from .bg_server import start_server
+from .bg_server import WebSettings, start_server
 from .cli.cli import run_cli
 from .core import mcp_manager as mcp
 from .core import day_indexer, runtime
@@ -66,11 +66,15 @@ def parse_args():
         help="Don't print log messages to the console (they still go to the log file)",
     )
 
-    # No command runs the CLI agent (TUI, or one prompt with -p); the only
-    # command is "background".
-    subparsers = parser.add_subparsers(dest="command", metavar="{background}")
+    # No command runs the CLI agent (TUI, or one prompt with -p).
+    subparsers = parser.add_subparsers(dest="command", metavar="{background,desktop}")
     subparsers.add_parser(
         "background", help="Run the Telegram / Discord / web UI server"
+    )
+    subparsers.add_parser(
+        "desktop",
+        help="Open the web UI in a desktop window, with its own local server "
+        "(needs: uv sync --extra desktop)",
     )
 
     args = parser.parse_args()
@@ -80,7 +84,7 @@ def parse_args():
     elif (
         args.prompt is not None or args.auto_approve or args.max_iterations is not None
     ):
-        parser.error("-p, -y and -i only apply to the CLI agent, not 'background'")
+        parser.error(f"-p, -y and -i only apply to the CLI agent, not '{args.command}'")
 
     if args.max_iterations is None:
         args.max_iterations = config.get("max_iterations")
@@ -93,9 +97,11 @@ async def run_background_agent():
     await start_server()
 
 
-async def main():
+async def main(desktop_web: WebSettings | None = None):
     """Set up config, logging, runtime settings and MCP, then run the chosen command.
 
+    ``desktop_web`` is the desktop app's web server settings: ``app.desktop``
+    runs this in a worker thread while the window owns the main thread.
     MCP connections are always shut down on the way out.
     """
 
@@ -129,6 +135,10 @@ async def main():
             )
         elif args.command == "background":
             await run_background_agent()
+        elif args.command == "desktop":
+            if desktop_web is None:
+                raise ValueError("'desktop' must be started through app.main")
+            await start_server(desktop_web=desktop_web)
         else:
             raise ValueError(f"Unknown command: {args.command}")
     finally:
@@ -136,11 +146,26 @@ async def main():
         await mcp.mcp_manager.shutdown()
 
 
+def _wants_desktop() -> bool:
+    """Whether the command line asks for the desktop app.
+
+    Checked before the event loop starts because the window needs the main
+    thread; ``main()`` parses the command line again.
+    """
+    config.load()
+    return parse_args().command == "desktop"
+
+
 if __name__ == "__main__":
     # asyncio.Runner (Python 3.11+) gives better Ctrl+C handling than asyncio.run
     try:
-        with asyncio.Runner() as runner:
-            runner.run(main())
+        if _wants_desktop():
+            from .desktop import run_desktop  # pylint: disable=import-outside-toplevel  # GUI deps only for 'desktop'
+
+            run_desktop(main)
+        else:
+            with asyncio.Runner() as runner:
+                runner.run(main())
         if restart.requested():
             restart.exec_restart()
     except KeyboardInterrupt:

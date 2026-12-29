@@ -501,3 +501,29 @@ async def test_empty_prompt_exits_instead_of_starting_the_repl(capsys):
     input_loop_mock.assert_not_called()
     agent_mock.agent_loop.assert_not_called()
     assert "Empty prompt" in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+async def test_desktop_command_runs_the_web_only_server():
+    from app.bg_server import WebSettings
+
+    settings = WebSettings("127.0.0.1", 1, "p")
+    with (
+        patch("sys.argv", ["prog", "desktop"]),
+        patch("app.main.start_server", new_callable=AsyncMock) as server,
+    ):
+        await main(desktop_web=settings)
+    server.assert_awaited_once_with(desktop_web=settings)
+
+
+@pytest.mark.asyncio
+async def test_desktop_command_needs_the_entry_point():
+    with patch("sys.argv", ["prog", "desktop"]), pytest.raises(ValueError):
+        await main()
+
+
+def test_desktop_rejects_cli_only_options():
+    from app.main import parse_args
+
+    with patch("sys.argv", ["prog", "-y", "desktop"]), pytest.raises(SystemExit):
+        parse_args()
