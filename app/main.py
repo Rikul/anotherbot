@@ -111,10 +111,11 @@ async def main():
 
     try:
         await initialize_mcp()
+        # Every system prompt reads the date index, -p runs too: its first
+        # build (CREATE INDEX over all messages) runs here, off the loop.
+        await asyncio.to_thread(day_index.ensure_schema)
         if args.command == "background" or args.prompt is None:
-            # Keyword index of past conversation days (not for one-shot -p
-            # runs). The first date-index build runs here, off the loop.
-            await asyncio.to_thread(day_index.ensure_schema)
+            # Keyword generation for past days (not for one-shot -p runs).
             day_indexer.enable()
         if args.command == "cli":
             await run_cli(
