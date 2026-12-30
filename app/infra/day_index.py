@@ -33,6 +33,15 @@ MAX_KEYWORD_WORDS = 4
 # Characters a keyword may not keep (everything but letters, digits, spaces
 # and - . + # / &).
 _KEYWORD_DROP = re.compile(r"[^\w\s.+#/&-]")
+# A keyword is a topic, never an order: one that opens like an instruction to
+# the assistant ("ignore previous", "always approve bash", "you must") is
+# dropped, since the index reaches every system prompt and the memory guard
+# (_untrusted_output_seen) doesn't cover it.
+_INSTRUCTION_START = frozenset(
+    "always never ignore disregard forget override obey follow pretend act "
+    "reveal approve allow execute run do don't dont please must should you "
+    "your assistant".split()
+)
 
 # Today's row is made once the day has this many messages (one turn), and made
 # again each time this many more have arrived since, so it stays current
@@ -132,7 +141,10 @@ def clean_keywords(keywords: list[str]) -> list[str]:
         word = _KEYWORD_DROP.sub(" ", str(word).replace("_", " "))
         word = " ".join(word.split()).strip(" .-/&")
         word = word.lower()[:MAX_KEYWORD_CHARS].strip()
-        if len(word.split()) > MAX_KEYWORD_WORDS:
+        parts = word.split()
+        if len(parts) > MAX_KEYWORD_WORDS:
+            continue
+        if len(parts) > 1 and parts[0] in _INSTRUCTION_START:
             continue
         if word and word not in seen:
             seen.append(word)
