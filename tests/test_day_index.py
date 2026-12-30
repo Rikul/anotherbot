@@ -400,6 +400,32 @@ async def test_failed_run_still_arms_a_retry(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_repeated_run_failures_back_off_then_reset(monkeypatch):
+    loop = __import__("asyncio").get_running_loop()
+    monkeypatch.setattr(loop, "call_later", lambda delay, fn: MagicMock())
+    monkeypatch.setattr("app.core.client.Client", MagicMock())
+    waits = []
+
+    async def boom(client):
+        raise RuntimeError("no api key")
+
+    monkeypatch.setattr(day_indexer, "index_due_days", boom)
+    for _ in range(12):
+        before = day_indexer.time.monotonic()
+        await day_indexer._run()
+        waits.append(day_indexer._state.paused_until - before)
+    assert waits[1] > waits[0] * 1.5  # doubles
+    assert max(waits) <= day_indexer.RETRY_MAX_SECS + 1  # capped
+
+    async def ok(client):
+        return 0
+
+    monkeypatch.setattr(day_indexer, "index_due_days", ok)
+    await day_indexer._run()
+    assert day_indexer._state.run_failures == 0
+
+
+@pytest.mark.asyncio
 async def test_plain_404_does_not_reject_model(monkeypatch):
     monkeypatch.setattr(day_indexer, "_rejected", {})
     runtime.set("model", "main/model")

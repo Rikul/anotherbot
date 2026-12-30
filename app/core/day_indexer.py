@@ -78,13 +78,13 @@ _PROMPT = (
     "among hundreds of others.\n"
     "Use specific names: projects, repositories, products, files, functions, "
     "features, bugs, error messages, tools, libraries, models, places, people "
-    "and subjects (e.g. \"stripe webhooks\", \"invoice parser\", "
-    "\"postgres migration\", \"nvidia driver downgrade\").\n"
+    'and subjects (e.g. "stripe webhooks", "invoice parser", '
+    '"postgres migration", "nvidia driver downgrade").\n'
     "Leave out generic activities that could describe almost any day, alone or "
     "as the whole keyword: code review, refactoring, test coverage, unit tests, "
     "bug fixes, git pull, restart, pr review, documentation, grammar or writing "
     "edits, rewording, feedback, phrasing. Name what the activity was about "
-    "instead (\"invoice parser refactor\", not \"refactoring\").\n"
+    'instead ("invoice parser refactor", not "refactoring").\n'
     "Fewer is better than vague: a quiet day may need only two or three. Most "
     "distinctive first. Reply with the keywords only, comma-separated, nothing "
     "else.\n\n{transcript}"
@@ -100,6 +100,7 @@ class _State:  # pylint: disable=too-few-public-methods  # mutable module state
     def __init__(self) -> None:
         self.failures: dict[str, tuple[int, float]] = {}  # day -> (count, retry at)
         self.retry: asyncio.TimerHandle | None = None  # the one pending retry
+        self.run_failures = 0  # whole runs failed in a row (backs off the pause)
 
 
 _state = _State()
@@ -292,9 +293,13 @@ async def _run() -> None:
             # A pause set during this pass also stops the queued re-run.
             if not _state.again or time.monotonic() < _state.paused_until:
                 break
+        _state.run_failures = 0
     except Exception as e:  # pylint: disable=broad-exception-caught  # background, best-effort
-        # E.g. "database is locked" while channels write: try the run again
-        # after a pause instead of waiting for the next turn.
-        log.warning("Conversation keyword indexing failed: %s", e)
-        _state.paused_until = time.monotonic() + RETRY_BASE_SECS
+        # E.g. "database is locked" while channels write, or a missing API
+        # key: try the run again after a pause, doubling up to RETRY_MAX_SECS
+        # while it keeps failing, instead of waiting for the next turn.
+        wait = min(RETRY_BASE_SECS * 2**_state.run_failures, RETRY_MAX_SECS)
+        _state.run_failures += 1
+        log.warning("Conversation keyword indexing failed (retry in %ds): %s", wait, e)
+        _state.paused_until = time.monotonic() + wait
     _schedule_retry()
