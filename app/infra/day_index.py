@@ -235,14 +235,15 @@ def keywords_for(day: str) -> str | None:
 
 
 def day_messages(day: str) -> list[dict]:
-    """A day's messages in every conversation, in order (for keyword making)."""
+    """A day's messages in every conversation, in time order (for keyword making:
+    the transcript samples them evenly across the day)."""
     with _connect() as conn:
         if not _has_messages_table(conn):
             return []
         rows = conn.execute(
             "SELECT m.conversation_id, m.role, m.content, m.timestamp FROM messages m "
             f"WHERE {_DAY} = ? AND m.conversation_id IS NOT NULL "
-            "ORDER BY m.conversation_id, m.timestamp, m.id",
+            "ORDER BY m.timestamp, m.id",
             (day,),
         ).fetchall()
     return [

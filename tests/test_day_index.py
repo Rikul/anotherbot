@@ -450,3 +450,12 @@ def test_has_conversation_tools_follows_toolsets():
 
     assert has("all") and has("read_only")
     assert not has("web", "todo")
+
+
+def test_day_messages_in_time_order_across_conversations():
+    a, b = _conv(), _conv()
+    _msg(a, "2026-12-01T09:00:00", "first")
+    _msg(b, "2026-12-01T10:00:00", "second")
+    _msg(a, "2026-12-01T11:00:00", "third")
+    texts = [m["content"] for m in day_index.day_messages("2026-12-01")]
+    assert texts == ["first", "second", "third"]
