@@ -429,3 +429,23 @@ def test_keywords_keep_a_safe_charset_and_no_sentences():
         "bold code",
         "naïve café",
     ]
+
+
+def test_prompt_section_without_tools_leaves_out_tool_advice():
+    c = _conv()
+    _msg(c, "2026-12-01T10:00:00", "hi")
+    day_index.save_keywords("2026-12-01", ["sqlite"], 1)
+    assert "list_conversations" in day_index.prompt_section()
+    section = day_index.prompt_section(with_tools=False)
+    assert "2026-12-01: sqlite" in section
+    assert "list_conversations" not in section and "get_conversation" not in section
+
+
+def test_has_conversation_tools_follows_toolsets():
+    from app.core.agent import Agent
+
+    def has(*toolsets):
+        return Agent.has_conversation_tools(SimpleNamespace(toolsets=toolsets))
+
+    assert has("all") and has("read_only")
+    assert not has("web", "todo")

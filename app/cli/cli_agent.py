@@ -151,6 +151,7 @@ class CliAgent(ChatAgent):
                 "conversation_id": self.conversation_id,
                 "conversation_name": conv["name"] if conv else "New Conversation",
                 "tool_mode": self.restricted_mode(),
+                "conversation_tools": self.has_conversation_tools(),
             }
         )
         system = (
