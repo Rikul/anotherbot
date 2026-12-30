@@ -638,3 +638,19 @@ def test_list_conversations_pages_with_offset(monkeypatch):
             break
         offset = int(out.split("offset=")[1].split(".")[0])
     assert sorted(seen) == sorted(ids)
+
+
+def test_main_model_fallback_is_logged(monkeypatch, caplog):
+    runtime.set("model", "main/model")
+    monkeypatch.setattr(config, "_config", {"base_url": "https://openrouter.ai/api/v1"})
+    far = day_indexer.time.monotonic() + 999
+    monkeypatch.setattr(
+        day_indexer,
+        "_rejected",
+        {m: far for m in day_indexer.CHEAP_MODELS["openrouter.ai"]},
+    )
+    monkeypatch.setattr(day_indexer._state, "warned_fallback", 0.0)
+    with caplog.at_level("WARNING"):
+        assert day_indexer.candidate_models() == ["main/model"]
+        day_indexer.candidate_models()  # warned once, not on every day
+    assert sum("No cheap keyword model" in r.message for r in caplog.records) == 1

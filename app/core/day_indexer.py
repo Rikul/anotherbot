@@ -105,6 +105,7 @@ class _State:  # pylint: disable=too-few-public-methods  # mutable module state
         # The last pass gave up with due days it never tried: retry them when
         # the pause ends, not at the failed days' (possibly hours-long) backoff.
         self.untried = False
+        self.warned_fallback = 0.0  # monotonic: next main-model fallback warning
 
 
 _state = _State()
@@ -149,6 +150,15 @@ def candidate_models() -> list[str]:
     main = runtime.get("model", config.get("model", "deepseek/deepseek-v4.1-flash"))
     now = time.monotonic()
     models = [m for m in cheap if _rejected.get(m, 0) <= now]
+    if cheap and not models and _state.warned_fallback <= now:
+        # Every listed cheap model was ruled out (e.g. renamed ids): say so
+        # once an hour, since keywords now cost main-model prices.
+        log.warning(
+            "No cheap keyword model available for %s; using the main model %s",
+            host,
+            main,
+        )
+        _state.warned_fallback = now + REJECT_SECS
     if main not in models:
         models.append(main)
     return models
