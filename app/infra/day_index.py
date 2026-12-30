@@ -62,6 +62,13 @@ def _connect() -> Iterator[sqlite3.Connection]:
     try:
         with conn:
             conn.execute(_SCHEMA)
+            if _has_messages_table(conn):
+                # Lets the per-day counts (run after every turn) read an index
+                # instead of every message.
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_messages_day ON messages("
+                    "substr(timestamp, 1, 10), conversation_id)"
+                )
             yield conn
     finally:
         conn.close()
@@ -87,7 +94,9 @@ def clean_keywords(keywords: list[str]) -> list[str]:
     """Lowercase, trim, drop empty and repeated keywords, keep ``MAX_KEYWORDS``."""
     seen: list[str] = []
     for word in keywords:
-        word = " ".join(str(word).replace(",", " ").split()).strip(" .;:-\"'`*#")
+        # No "<" or ">": a keyword must never close the prompt's fence tag.
+        word = str(word).replace(",", " ").replace("<", " ").replace(">", " ")
+        word = " ".join(word.split()).strip(" .;:-\"'`*#")
         word = word.lower()[:MAX_KEYWORD_CHARS].strip()
         if word and word not in seen:
             seen.append(word)

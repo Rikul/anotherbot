@@ -13,6 +13,7 @@ Everything here is best-effort: failures are logged, never raised.
 from __future__ import annotations
 
 import asyncio
+import time
 from urllib.parse import urlparse
 
 import openai
@@ -51,6 +52,14 @@ CONCURRENCY = 4
 MAX_MESSAGE_CHARS = 300
 MAX_DAY_CHARS = 12_000
 
+# A day that fails (error, empty reply, no keywords) waits before it is tried
+# again: RETRY_BASE_SECS, doubling per failure up to RETRY_MAX_SECS (kept in
+# memory, so a restart tries again). After MAX_CONSECUTIVE_FAILURES in a row
+# (bad key, provider down) the run stops and runs pause for RETRY_BASE_SECS.
+RETRY_BASE_SECS = 300
+RETRY_MAX_SECS = 6 * 3600
+MAX_CONSECUTIVE_FAILURES = 8
+
 _PROMPT = (
     "Below are the messages a user exchanged with their assistant on {day}, "
     "from {conversations} conversation(s). List up to {max_keywords} short "
@@ -64,6 +73,10 @@ class _State:  # pylint: disable=too-few-public-methods  # mutable module state
     enabled = False
     task: asyncio.Task | None = None
     again = False  # a turn ended during the run: run once more when it's done
+    paused_until = 0.0  # monotonic time; set when a run hit too many failures
+
+    def __init__(self) -> None:
+        self.failures: dict[str, tuple[int, float]] = {}  # day -> (count, retry at)
 
 
 _state = _State()
@@ -78,7 +91,7 @@ def enable() -> None:
 
 def schedule() -> None:
     """Start a background run, or ask the running one to go again when done."""
-    if not _state.enabled:
+    if not _state.enabled or time.monotonic() < _state.paused_until:
         return
     if _state.task and not _state.task.done():
         _state.again = True
@@ -138,7 +151,12 @@ async def _ask(client, prompt: str) -> str | None:
                 messages=[{"role": "user", "content": prompt}],
             )
         except (openai.NotFoundError, openai.BadRequestError) as e:
-            if model == models[-1]:
+            # A 400 can be about this request (content filter, size), not the
+            # model: only one that names the model rules the model out.
+            unknown_model = (
+                isinstance(e, openai.NotFoundError) or "model" in str(e).lower()
+            )
+            if model == models[-1] or not unknown_model:
                 raise
             log.warning("Keyword model %s rejected (%s); trying the next one", model, e)
             _rejected.add(model)
@@ -162,8 +180,7 @@ async def index_day(client, day: str) -> bool:
     )
     keywords = parse_keywords(await _ask(client, prompt))
     if not keywords:
-        log.warning("No keywords for %s", day)
-        return False
+        raise ValueError("the model returned no keywords")
     await asyncio.to_thread(day_index.save_keywords, day, keywords, len(messages))
     log.info("Indexed %s: %s", day, ", ".join(keywords))
     return True
@@ -171,22 +188,50 @@ async def index_day(client, day: str) -> bool:
 
 async def index_due_days(client) -> int:
     """Index every day that needs it. Returns how many were stored."""
-    days = await asyncio.to_thread(day_index.days_to_index)
+    now = time.monotonic()
+    days = [
+        d
+        for d in await asyncio.to_thread(day_index.days_to_index)
+        if _state.failures.get(d, (0, 0.0))[1] <= now
+    ]
     if not days:
         return 0
     log.info("Indexing conversation keywords for %d day(s)", len(days))
     sem = asyncio.Semaphore(CONCURRENCY)
+    streak = [0]  # failures in a row
 
     async def one(day: str) -> bool:
         async with sem:
+            if streak[0] >= MAX_CONSECUTIVE_FAILURES:
+                return False  # the run has given up
             try:
-                return await index_day(client, day)
+                stored = await index_day(client, day)
             except Exception as e:  # pylint: disable=broad-exception-caught  # best-effort, keep going
+                _note_failure(day)
+                streak[0] += 1
                 log.warning("Indexing conversation keywords for %s failed: %s", day, e)
+                if streak[0] == MAX_CONSECUTIVE_FAILURES:
+                    _state.paused_until = time.monotonic() + RETRY_BASE_SECS
+                    log.warning(
+                        "Conversation keyword indexing paused for %d s after %d "
+                        "failures in a row",
+                        RETRY_BASE_SECS,
+                        streak[0],
+                    )
                 return False
+            streak[0] = 0
+            _state.failures.pop(day, None)
+            return stored
 
     results = await asyncio.gather(*(one(d) for d in days))
     return sum(results)
+
+
+def _note_failure(day: str) -> None:
+    """Record a failed day so it waits (with backoff) before its next try."""
+    count = _state.failures.get(day, (0, 0.0))[0] + 1
+    wait = min(RETRY_BASE_SECS * 2 ** (count - 1), RETRY_MAX_SECS)
+    _state.failures[day] = (count, time.monotonic() + wait)
 
 
 async def _run() -> None:
