@@ -227,6 +227,19 @@ async def index_due_days(client) -> int:
     return sum(results)
 
 
+def _schedule_retry() -> None:
+    """Without waiting for a turn, run again when the next failed day (or the
+    pause) is due, so a failed backfill finishes while the app is idle."""
+    now = time.monotonic()
+    retries = [retry for _, retry in _state.failures.values()]
+    target = min(retries) if retries else None
+    if _state.paused_until > now:  # nothing runs before the pause ends
+        target = max(target or 0.0, _state.paused_until)
+    if target is None:
+        return
+    asyncio.get_running_loop().call_later(max(1.0, target - now), schedule)
+
+
 def _note_failure(day: str) -> None:
     """Record a failed day so it waits (with backoff) before its next try."""
     count = _state.failures.get(day, (0, 0.0))[0] + 1
@@ -245,5 +258,6 @@ async def _run() -> None:
             await index_due_days(client)
             if not _state.again:
                 break
+        _schedule_retry()
     except Exception as e:  # pylint: disable=broad-exception-caught  # background, best-effort
         log.warning("Conversation keyword indexing failed: %s", e)

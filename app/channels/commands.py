@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from .. import config
 from ..core import mcp_manager as mcp
-from ..core import runtime
+from ..core import day_indexer, runtime
 from ..core.toolsets import AGENT_MODES, AUTO_APPROVE_MODES, PROMPTING_MODES, TOOLSETS
 from ..infra import skills, tracer
 from ..infra.conversations import current_dir
@@ -358,6 +358,7 @@ def fork_conversation_cmd(agent: ConversationAgent) -> CommandHandler:
             new_id = agent.store.fork(source_id, agent.channel_str)
         except ValueError as e:
             return str(e)
+        day_indexer.schedule()  # the copy changes those days' messages
         conv = agent.store.get(new_id)
         agent.switch_conversation(conv)
         return f"Forked into new conversation [{conv['id']}] {conv['name']}"
@@ -438,6 +439,7 @@ def delete_conversation_cmd(agent: ConversationAgent) -> CommandHandler:
                     "switch to another conversation there before deleting it."
                 )
         conv = agent.store.delete(conv_id)
+        day_indexer.schedule()  # drop or redo the deleted messages' days
         reply = f'Deleted conversation [{conv_id}] "{conv["name"]}"'
         if conv_id == agent.conversation_id:
             nxt = agent.store.get_last(agent.channel_str)

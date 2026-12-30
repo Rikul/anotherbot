@@ -129,7 +129,8 @@ def days_to_index(today: str | None = None) -> list[str]:
 
     Earlier days are redone whenever their message count changed. Today is
     first made at ``TODAY_MIN_MESSAGES`` and redone every
-    ``TODAY_REFRESH_MESSAGES`` new messages. A date that no longer has any
+    ``TODAY_REFRESH_MESSAGES`` new messages, or at once when it has fewer
+    messages than were indexed (a deleted conversation). A date that no longer has any
     messages loses its row here.
     """
     today = today or date.today().isoformat()
@@ -151,7 +152,8 @@ def days_to_index(today: str | None = None) -> list[str]:
             if done is None:
                 if count >= TODAY_MIN_MESSAGES:
                     due.append(day)
-            elif count - done >= TODAY_REFRESH_MESSAGES:
+            elif count < done or count - done >= TODAY_REFRESH_MESSAGES:
+                # Fewer than indexed: messages were deleted, so drop their topics now.
                 due.append(day)
     return sorted(due, reverse=True)
 
@@ -167,6 +169,16 @@ def save_keywords(day: str, keywords: list[str], message_count: int) -> None:
             "updated_at=excluded.updated_at",
             (day, ", ".join(words), message_count, datetime.now().isoformat()),
         )
+
+
+def days_between(start: str, end: str) -> list[tuple[str, str]]:
+    """Stored ``(date, keywords)`` from ``start`` to ``end`` (inclusive), newest first."""
+    with _connect() as conn:
+        return conn.execute(
+            "SELECT date, keywords FROM day_keywords WHERE date BETWEEN ? AND ? "
+            "ORDER BY date DESC",
+            (start, end),
+        ).fetchall()
 
 
 def all_days() -> list[tuple[str, str]]:
@@ -235,22 +247,34 @@ def conversations_between(start: str, end: str, limit: int = 100) -> list[dict]:
     ]
 
 
-def conversation_messages(conversation_id: int, day: str | None = None) -> list[dict]:
-    """A conversation's stored messages (all, or one date's), oldest first."""
-    sql = (
-        "SELECT m.role, m.content, m.timestamp FROM messages m "
-        "WHERE m.conversation_id = ?"
-    )
+def conversation_messages(
+    conversation_id: int,
+    day: str | None = None,
+    offset: int = 0,
+    limit: int = -1,
+) -> tuple[int, list[dict]]:
+    """A conversation's stored messages (all, or one date's), oldest first.
+
+    Returns the total count and the ``limit`` messages from ``offset`` (all
+    from ``offset`` when ``limit`` is -1), so a page doesn't read the rest.
+    """
+    where = "WHERE m.conversation_id = ?"
     params: list = [conversation_id]
     if day:
-        sql += f" AND {_DAY} = ?"
+        where += f" AND {_DAY} = ?"
         params.append(day)
-    sql += " ORDER BY m.timestamp, m.id"
     with _connect() as conn:
         if not _has_messages_table(conn):
-            return []
-        rows = conn.execute(sql, params).fetchall()
-    return [{"role": r, "content": c, "timestamp": ts} for r, c, ts in rows]
+            return 0, []
+        total = conn.execute(
+            f"SELECT count(*) FROM messages m {where}", params
+        ).fetchone()[0]
+        rows = conn.execute(
+            "SELECT m.role, m.content, m.timestamp FROM messages m "
+            f"{where} ORDER BY m.timestamp, m.id LIMIT ? OFFSET ?",
+            [*params, limit, offset],
+        ).fetchall()
+    return total, [{"role": r, "content": c, "timestamp": ts} for r, c, ts in rows]
 
 
 def conversation_info(conversation_id: int) -> dict | None:

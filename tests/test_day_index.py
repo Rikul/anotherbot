@@ -118,6 +118,7 @@ def test_list_and_get_conversation():
     assert f"[{b}]" in ranged and "2026-12-28 to 2026-12-29" in ranged
 
     full = GetConversationTool.call(conversation_id=b)
+    assert "2 messages" in full
     assert "earlier" in full and "fix sqlite" in full
     one_day = GetConversationTool.call(conversation_id=b, date="2026-12-29")
     assert "fix sqlite" in one_day and "earlier" not in one_day
@@ -295,3 +296,39 @@ async def test_unrelated_400_does_not_reject_model(monkeypatch):
     client = _client(err)
     assert await day_indexer.index_due_days(client) == 0
     assert day_indexer._rejected == set()
+
+
+def test_today_redone_when_messages_deleted():
+    a, b = _conv(), _conv()
+    for i in range(3):
+        _msg(a, f"2026-12-30T08:00:0{i}", "keep")
+        _msg(b, f"2026-12-30T09:00:0{i}", "drop")
+    day_index.save_keywords("2026-12-30", ["keep", "drop"], 6)
+    assert day_index.days_to_index("2026-12-30") == []
+    ConversationStore(day_index.DB_PATH).delete(b)
+    assert day_index.days_to_index("2026-12-30") == ["2026-12-30"]
+
+
+def test_list_keywords_stay_within_budget(monkeypatch):
+    monkeypatch.setattr("app.tools.conversation_history.PAGE_CHARS", 260)
+    c = _conv()
+    _msg(c, "2026-10-01T08:00:00", "x")
+    for d in range(1, 10):
+        day_index.save_keywords(f"2026-10-0{d}", ["topic"], 1)
+    out = ListConversationsTool.call(date="2026-10-01", end_date="2026-10-09")
+    assert "2026-10-09: topic" in out and "2026-10-01: topic" not in out
+    assert "earlier dates left out" in out
+
+
+@pytest.mark.asyncio
+async def test_failed_run_schedules_a_retry(monkeypatch):
+    calls = []
+    loop = __import__("asyncio").get_running_loop()
+    monkeypatch.setattr(loop, "call_later", lambda delay, fn: calls.append(delay))
+    day_indexer._state.failures["2026-12-01"] = (1, day_indexer.time.monotonic() + 300)
+    day_indexer._schedule_retry()
+    assert calls and 290 < calls[0] <= 300
+    day_indexer._state.failures.clear()
+    calls.clear()
+    day_indexer._schedule_retry()
+    assert calls == []
