@@ -65,8 +65,9 @@ MAX_CONSECUTIVE_FAILURES = 8
 # 400 messages that mean the model id itself is unknown (not that one request
 # was refused): OpenRouter, OpenAI, Google and others' wording.
 _UNKNOWN_MODEL = re.compile(
-    r"(not a valid model|invalid model|model[ _-]?not[ _-]?found|unknown model"
-    r"|no such model|model .{0,80}(does not exist|is not supported|not available"
+    r"(not a valid model|invalid model(?:[ _-]?(?:id|name))?"
+    r"(?![ _-]?(?:param|response|output|input|config|setting|format))"
+    r"|model[ _-]?not[ _-]?found|unknown model|no such model|model .{0,80}(does not exist|is not supported|not available"
     r"|has been deprecated|was decommissioned)|no endpoints found)",
     re.IGNORECASE,
 )

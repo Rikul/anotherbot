@@ -360,6 +360,11 @@ def test_unknown_model_patterns():
     assert hit("No endpoints found for google/gemini-x.")
     assert not hit("This model's maximum context length is 8192 tokens")
     assert not hit("Content flagged by the model's safety filter")
+    assert hit("Invalid model: foo/bar")
+    assert hit("invalid model id 'x'")
+    # About the request, not the model id: the cheap model stays in use.
+    assert not hit("Invalid model parameters: temperature")
+    assert not hit("invalid model response_format")
 
 
 @pytest.mark.asyncio
