@@ -71,7 +71,7 @@ _UNKNOWN_MODEL = re.compile(
     r"(not a valid model|invalid model(?:[ _-]?(?:id|name))?"
     r"(?![ _-]?(?:param|response|output|input|config|setting|format))"
     r"|model[ _-]?not[ _-]?found|unknown model|no such model"
-    r"|model .{0,80}(does not exist|is not supported|not available"
+    r"|model .{0,80}(does not exist|not available"
     r"|has been deprecated|was decommissioned)|no endpoints found)",
     re.IGNORECASE,
 )

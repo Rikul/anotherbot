@@ -209,7 +209,8 @@ def days_to_index(today: str | None = None) -> list[str]:
     Earlier days are redone whenever their message count changed. Today is
     first made at ``TODAY_MIN_MESSAGES`` and redone every
     ``TODAY_REFRESH_MESSAGES`` new messages, or at once when it has fewer
-    messages than were indexed (a deleted conversation). A date that no longer has any
+    messages than were indexed (a deleted conversation); a date after today
+    (stored while the clock was ahead) is treated the same. A date that no longer has any
     messages loses its row here.
     """
     today = today or date.today().isoformat()
@@ -227,7 +228,7 @@ def days_to_index(today: str | None = None) -> list[str]:
         if day < today:
             if done != count:
                 due.append(day)
-        elif day == today:
+        else:  # today, or a later date (the clock was ahead): may still grow
             if done is None:
                 if count >= TODAY_MIN_MESSAGES:
                     due.append(day)

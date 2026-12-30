@@ -701,3 +701,15 @@ async def test_day_claimed_by_another_process_is_skipped(monkeypatch):
     client = _client(AssertionError("no request expected"))
     assert await day_indexer.index_due_days(client) == 0
     assert "2026-06-01" not in day_indexer._state.failures
+
+
+def test_a_future_date_is_indexed_like_today():
+    c = _conv()
+    _msg(c, "2027-03-01T10:00:00", "a")
+    _msg(c, "2027-03-01T10:00:01", "b", "assistant")
+    assert day_index.days_to_index(today="2026-12-30") == ["2027-03-01"]
+
+
+def test_request_level_not_supported_keeps_the_model():
+    hit = day_indexer._UNKNOWN_MODEL.search
+    assert not hit("model foo/bar is not supported for this request")
