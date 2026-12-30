@@ -151,7 +151,9 @@ def clean_keywords(keywords: list[str]) -> list[str]:
     """
     seen: list[str] = []
     for word in keywords:
-        word = _KEYWORD_DROP.sub(" ", str(word).replace("_", " "))
+        # Apostrophes go first, so "don't" is checked as "dont".
+        word = str(word).replace("'", "").replace("\u2019", "")
+        word = _KEYWORD_DROP.sub(" ", word.replace("_", " "))
         word = " ".join(word.split()).strip(" .-/&")
         word = word.lower()[:MAX_KEYWORD_CHARS].strip()
         parts = word.split()
@@ -346,11 +348,14 @@ def conversation_messages(
     day: str | None = None,
     offset: int = 0,
     limit: int = -1,
+    max_chars: int = -1,
 ) -> tuple[int, list[dict]]:
     """A conversation's stored messages (all, or one date's), oldest first.
 
     Returns the total count and the ``limit`` messages from ``offset`` (all
     from ``offset`` when ``limit`` is -1), so a page doesn't read the rest.
+    With ``max_chars``, each ``content`` is read only that far (``length``
+    keeps the full size), so a page of long replies isn't read whole.
     """
     where = "WHERE m.conversation_id = ?"
     params: list = [conversation_id]
@@ -363,12 +368,17 @@ def conversation_messages(
         total = conn.execute(
             f"SELECT count(*) FROM messages m {where}", params
         ).fetchone()[0]
+        content = "substr(m.content, 1, ?)" if max_chars >= 0 else "m.content"
+        cut = [max_chars] if max_chars >= 0 else []
         rows = conn.execute(
-            "SELECT m.role, m.content, m.timestamp FROM messages m "
-            f"{where} ORDER BY m.timestamp, m.id LIMIT ? OFFSET ?",
-            [*params, limit, offset],
+            f"SELECT m.role, {content}, length(m.content), m.timestamp "
+            f"FROM messages m {where} ORDER BY m.timestamp, m.id LIMIT ? OFFSET ?",
+            [*cut, *params, limit, offset],
         ).fetchall()
-    return total, [{"role": r, "content": c, "timestamp": ts} for r, c, ts in rows]
+    return total, [
+        {"role": r, "content": c or "", "length": n or 0, "timestamp": ts}
+        for r, c, n, ts in rows
+    ]
 
 
 def conversation_info(conversation_id: int) -> dict | None:

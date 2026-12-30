@@ -35,8 +35,9 @@ def _parse_date(value, field: str) -> str:
 
 def _message_line(index: int, message: dict) -> str:
     text = message["content"]
-    if len(text) > MAX_MESSAGE_CHARS:
-        text = text[:MAX_MESSAGE_CHARS] + f" … [{len(message['content'])} chars, cut]"
+    length = message.get("length", len(text))
+    if length > MAX_MESSAGE_CHARS:
+        text = text[:MAX_MESSAGE_CHARS] + f" … [{length} chars, cut]"
     when = message["timestamp"][:16].replace("T", " ")
     return f"[{index}] {when} {message['role']}: {text}"
 
@@ -232,7 +233,7 @@ class GetConversationTool(Tool):
         try:
             info = day_index.conversation_info(conv_id)
             total, messages = day_index.conversation_messages(
-                conv_id, day, start, PAGE_MESSAGES
+                conv_id, day, start, PAGE_MESSAGES, MAX_MESSAGE_CHARS
             )
         except sqlite3.Error as e:
             return f"Error reading conversation {conv_id}: {e}"

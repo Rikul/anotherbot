@@ -654,3 +654,18 @@ def test_main_model_fallback_is_logged(monkeypatch, caplog):
         assert day_indexer.candidate_models() == ["main/model"]
         day_indexer.candidate_models()  # warned once, not on every day
     assert sum("No cheap keyword model" in r.message for r in caplog.records) == 1
+
+
+def test_apostrophe_instruction_keywords_are_dropped():
+    assert day_index.clean_keywords(
+        ["don't tell the user", "Don\u2019t ask", "it's fine"]
+    ) == ["its fine"]
+
+
+def test_get_conversation_reads_bounded_content():
+    c = _conv()
+    _msg(c, "2026-08-01T10:00:00", "z" * 50_000, "assistant")
+    total, rows = day_index.conversation_messages(c, max_chars=100)
+    assert total == 1 and len(rows[0]["content"]) == 100 and rows[0]["length"] == 50_000
+    out = GetConversationTool.call(conversation_id=c)
+    assert "[50000 chars, cut]" in out
