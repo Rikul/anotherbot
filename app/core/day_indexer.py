@@ -119,7 +119,15 @@ def enable() -> None:
 
 def schedule() -> None:
     """Start a background run, or ask the running one to go again when done."""
-    if not _state.enabled or time.monotonic() < _state.paused_until:
+    if not _state.enabled:
+        return
+    if time.monotonic() < _state.paused_until:
+        # Paused: (re)arm the one retry for the pause's end, so a timer that
+        # fired a little early isn't lost until the next turn.
+        try:
+            _schedule_retry()
+        except RuntimeError:  # no running loop
+            pass
         return
     if _state.task and not _state.task.done():
         _state.again = True

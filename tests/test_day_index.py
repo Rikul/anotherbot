@@ -497,3 +497,16 @@ def fake_llm_prefix():
     from tests.e2e.fake_llm import KEYWORDS_PREFIX
 
     return KEYWORDS_PREFIX
+
+
+@pytest.mark.asyncio
+async def test_retry_firing_early_during_pause_rearms(monkeypatch):
+    delays = []
+    loop = __import__("asyncio").get_running_loop()
+    monkeypatch.setattr(
+        loop, "call_later", lambda delay, fn: delays.append(delay) or MagicMock()
+    )
+    day_indexer._state.enabled = True
+    day_indexer._state.paused_until = day_indexer.time.monotonic() + 0.01
+    day_indexer.schedule()  # the timer fired just before the pause ended
+    assert delays and day_indexer._state.task is None
