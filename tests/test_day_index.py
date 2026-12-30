@@ -145,7 +145,7 @@ def test_tools_are_read_only():
 
 
 def test_candidate_models(monkeypatch):
-    monkeypatch.setattr(day_indexer, "_rejected", set())
+    monkeypatch.setattr(day_indexer, "_rejected", {})
     runtime.set("model", "main/model")
     monkeypatch.setattr(config, "_config", {"base_url": "https://openrouter.ai/api/v1"})
     models = day_indexer.candidate_models()
@@ -172,7 +172,7 @@ def test_parse_keywords_and_transcript(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_index_due_days_skips_rejected_model(monkeypatch):
-    monkeypatch.setattr(day_indexer, "_rejected", set())
+    monkeypatch.setattr(day_indexer, "_rejected", {})
     runtime.set("model", "main/model")
     monkeypatch.setattr(config, "_config", {"base_url": "https://openrouter.ai/api/v1"})
     c = _conv()
@@ -197,7 +197,10 @@ async def test_index_due_days_skips_rejected_model(monkeypatch):
     assert await day_indexer.index_due_days(client) == 1
     assert day_index.keywords_for("2026-12-01") == "sqlite, wal mode"
     assert bad in day_indexer._rejected
+    assert bad not in day_indexer.candidate_models()
     assert await day_indexer.index_due_days(client) == 0
+    day_indexer._rejected[bad] = 0  # the rejection has expired
+    assert day_indexer.candidate_models()[0] == bad
 
 
 def test_schedule_does_nothing_until_enabled():
@@ -288,7 +291,7 @@ async def test_too_many_failures_pause_runs(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_unrelated_400_does_not_reject_model(monkeypatch):
-    monkeypatch.setattr(day_indexer, "_rejected", set())
+    monkeypatch.setattr(day_indexer, "_rejected", {})
     runtime.set("model", "main/model")
     monkeypatch.setattr(config, "_config", {"base_url": "https://openrouter.ai/api/v1"})
     c = _conv()
@@ -299,7 +302,7 @@ async def test_unrelated_400_does_not_reject_model(monkeypatch):
     )
     client = _client(err)
     assert await day_indexer.index_due_days(client) == 0
-    assert day_indexer._rejected == set()
+    assert day_indexer._rejected == {}
 
 
 def test_today_redone_when_messages_deleted():
@@ -397,7 +400,7 @@ async def test_failed_run_still_arms_a_retry(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_plain_404_does_not_reject_model(monkeypatch):
-    monkeypatch.setattr(day_indexer, "_rejected", set())
+    monkeypatch.setattr(day_indexer, "_rejected", {})
     runtime.set("model", "main/model")
     monkeypatch.setattr(config, "_config", {"base_url": "https://openrouter.ai/api/v1"})
     c = _conv()
@@ -407,7 +410,7 @@ async def test_plain_404_does_not_reject_model(monkeypatch):
         "Not Found", response=httpx.Response(404, request=req), body=None
     )
     assert await day_indexer.index_due_days(_client(err)) == 0
-    assert day_indexer._rejected == set()
+    assert day_indexer._rejected == {}
 
 
 def test_keywords_keep_a_safe_charset_and_no_sentences():

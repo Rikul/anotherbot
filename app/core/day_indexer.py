@@ -91,7 +91,11 @@ class _State:  # pylint: disable=too-few-public-methods  # mutable module state
 
 
 _state = _State()
-_rejected: set[str] = set()
+# Cheap models an unknown-model error ruled out -> when to try them again. Not
+# forever: OpenRouter's "no endpoints found" can also be a passing routing or
+# account limit, and the fallback may be the full-price main model.
+_rejected: dict[str, float] = {}
+REJECT_SECS = 3600
 
 
 def enable() -> None:
@@ -118,7 +122,8 @@ def candidate_models() -> list[str]:
     host = (urlparse(config.get("base_url", "") or "").hostname or "").lower()
     cheap = CHEAP_MODELS.get(host, ())
     main = runtime.get("model", config.get("model", "deepseek/deepseek-v4.1-flash"))
-    models = [m for m in cheap if m not in _rejected]
+    now = time.monotonic()
+    models = [m for m in cheap if _rejected.get(m, 0) <= now]
     if main not in models:
         models.append(main)
     return models
@@ -169,7 +174,7 @@ async def _ask(client, prompt: str) -> str | None:
             if model == models[-1] or not unknown_model:
                 raise
             log.warning("Keyword model %s rejected (%s); trying the next one", model, e)
-            _rejected.add(model)
+            _rejected[model] = time.monotonic() + REJECT_SECS
             continue
         if not chat.choices:
             return None
