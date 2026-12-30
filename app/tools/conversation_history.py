@@ -127,7 +127,8 @@ class ListConversationsTool(Tool):
         }
 
     @staticmethod
-    def call(date: str, end_date: str = None, offset: int = 0) -> str:  # pylint: disable=redefined-outer-name  # the parameter's name is the API
+    # pylint: disable-next=redefined-outer-name,too-many-locals  # `date` is the API's name
+    def call(date: str, end_date: str = None, offset: int = 0) -> str:
         """Return the conversations, newest first."""
         try:
             start = _parse_date(date, "date")
