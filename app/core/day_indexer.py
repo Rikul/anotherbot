@@ -30,6 +30,7 @@ from . import runtime
 # main model (``/model``) is used.
 CHEAP_MODELS: dict[str, tuple[str, ...]] = {
     "openrouter.ai": (
+        "anthropic/claude-haiku-5.5",
         "google/gemini-2.5-flash-lite",
         "google/gemini-3.1-flash-lite",
         "deepseek/deepseek-v4-flash",

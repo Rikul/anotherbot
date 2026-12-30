@@ -150,6 +150,7 @@ def test_candidate_models(monkeypatch):
     monkeypatch.setattr(config, "_config", {"base_url": "https://openrouter.ai/api/v1"})
     models = day_indexer.candidate_models()
     assert models[0] == day_indexer.CHEAP_MODELS["openrouter.ai"][0]
+    assert models[0] == "anthropic/claude-haiku-5.5"
     assert models[-1] == "main/model"
     monkeypatch.setattr(config, "_config", {"base_url": "http://localhost:11434/v1"})
     assert day_indexer.candidate_models() == ["main/model"]
