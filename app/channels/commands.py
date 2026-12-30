@@ -7,6 +7,7 @@ the command name and returns the reply.
 from __future__ import annotations
 
 import logging
+import sqlite3
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -16,7 +17,7 @@ from .. import config
 from ..core import mcp_manager as mcp
 from ..core import day_indexer, runtime
 from ..core.toolsets import AGENT_MODES, AUTO_APPROVE_MODES, PROMPTING_MODES, TOOLSETS
-from ..infra import skills, tracer
+from ..infra import day_index, skills, tracer
 from ..infra.conversations import current_dir
 from .channel import ChannelType
 
@@ -411,6 +412,21 @@ def rename_conversation_cmd(store: ConversationStore) -> CommandHandler:
     return _rename
 
 
+def _conversation_days(conv_id: int) -> list[str]:
+    try:
+        return day_index.conversation_days(conv_id)
+    except sqlite3.Error as e:  # best-effort: the delete still goes ahead
+        log.warning("Could not read the days of conversation %s: %s", conv_id, e)
+        return []
+
+
+def _forget_days(days: list[str]) -> None:
+    try:
+        day_index.forget_days(days)
+    except sqlite3.Error as e:  # best-effort: the count check still applies
+        log.warning("Could not clear the keywords of %s: %s", ", ".join(days), e)
+
+
 def delete_conversation_cmd(agent: ConversationAgent) -> CommandHandler:
     """Build ``/delete <id>``: delete a conversation and its messages.
 
@@ -438,7 +454,9 @@ def delete_conversation_cmd(agent: ConversationAgent) -> CommandHandler:
                     f"Conversation [{conv_id}] is active in the {ch.value} channel; "
                     "switch to another conversation there before deleting it."
                 )
+        days = _conversation_days(conv_id)
         conv = agent.store.delete(conv_id)
+        _forget_days(days)
         day_indexer.schedule()  # drop or redo the deleted messages' days
         reply = f'Deleted conversation [{conv_id}] "{conv["name"]}"'
         if conv_id == agent.conversation_id:

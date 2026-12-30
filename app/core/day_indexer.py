@@ -101,6 +101,9 @@ class _State:  # pylint: disable=too-few-public-methods  # mutable module state
         self.failures: dict[str, tuple[int, float]] = {}  # day -> (count, retry at)
         self.retry: asyncio.TimerHandle | None = None  # the one pending retry
         self.run_failures = 0  # whole runs failed in a row (backs off the pause)
+        # The last pass gave up with due days it never tried: retry them when
+        # the pause ends, not at the failed days' (possibly hours-long) backoff.
+        self.untried = False
 
 
 _state = _State()
@@ -163,11 +166,15 @@ def build_transcript(messages: list[dict]) -> str:
     # Keep an even spread across the day (first to last message) rather than
     # only its start.
     keep = max(1, int(len(lines) * MAX_DAY_CHARS / total))
-    if keep == 1:
-        return lines[0][:MAX_DAY_CHARS]
     last = len(lines) - 1
-    picked = sorted({round(i * last / (keep - 1)) for i in range(keep)})
-    return "\n".join(lines[i] for i in picked)
+    while keep > 1:
+        picked = sorted({round(i * last / (keep - 1)) for i in range(keep)})
+        text = "\n".join(lines[i] for i in picked)
+        if len(text) <= MAX_DAY_CHARS:
+            return text
+        # The sample held longer lines than the average: take fewer.
+        keep = min(keep - 1, int(keep * MAX_DAY_CHARS / len(text)))
+    return lines[0][:MAX_DAY_CHARS]
 
 
 def parse_keywords(text: str | None) -> list[str]:
@@ -231,15 +238,21 @@ async def index_due_days(client) -> int:
     for day in set(_state.failures) - set(due):
         del _state.failures[day]
     days = [d for d in due if _state.failures.get(d, (0, 0.0))[1] <= now]
+    _state.untried = False
     if not days:
         return 0
     log.info("Indexing conversation keywords for %d day(s)", len(days))
     sem = asyncio.Semaphore(CONCURRENCY)
     streak = [0]  # failures in a row
+    # Set once the streak hits the limit and never cleared in this pass: a
+    # request already in flight that then succeeds resets the streak, but
+    # must not let queued days start during the pause.
+    stopped = [False]
 
     async def one(day: str) -> bool:
         async with sem:
-            if streak[0] >= MAX_CONSECUTIVE_FAILURES:
+            if stopped[0]:
+                _state.untried = True
                 return False  # the run has given up
             try:
                 stored = await index_day(client, day)
@@ -247,7 +260,8 @@ async def index_due_days(client) -> int:
                 _note_failure(day)
                 streak[0] += 1
                 log.warning("Indexing conversation keywords for %s failed: %s", day, e)
-                if streak[0] == MAX_CONSECUTIVE_FAILURES:
+                if streak[0] >= MAX_CONSECUTIVE_FAILURES and not stopped[0]:
+                    stopped[0] = True
                     _state.paused_until = time.monotonic() + RETRY_BASE_SECS
                     log.warning(
                         "Conversation keyword indexing paused for %d s after %d "
@@ -274,7 +288,10 @@ def _schedule_retry() -> None:
     retries = [retry for _, retry in _state.failures.values()]
     target = min(retries) if retries else None
     if _state.paused_until > now:  # nothing runs before the pause ends
-        target = max(target or 0.0, _state.paused_until)
+        if _state.untried:
+            target = _state.paused_until  # untried days are due then
+        else:
+            target = max(target or 0.0, _state.paused_until)
     if target is None:
         return
     _state.retry = asyncio.get_running_loop().call_later(

@@ -378,7 +378,7 @@ def test_list_conversation_lines_stay_within_budget(monkeypatch):
         _msg(c, f"2026-10-01T08:00:0{i}", "x")
     out = ListConversationsTool.call(date="2026-10-01")
     assert "n" * 81 not in out
-    assert "older conversations left out" in out
+    assert "call again with offset=" in out
     assert len(out) < 700
 
 
@@ -535,3 +535,101 @@ def test_instruction_like_keywords_are_dropped():
         "gl200 decoder",
         "tool approval prompts",
     ]
+
+
+def test_older_database_without_conversation_id_does_not_fail(monkeypatch):
+    conn = sqlite3.connect(day_index.DB_PATH)
+    with conn:
+        conn.execute(
+            "CREATE TABLE messages (id INTEGER PRIMARY KEY, channel TEXT, "
+            "role TEXT, content TEXT, timestamp TEXT)"
+        )
+    conn.close()
+    monkeypatch.setattr(day_index, "_READY", set())
+    day_index.ensure_schema()  # no OperationalError at startup
+    assert day_index.day_message_counts() == {}
+    assert day_index.Path(day_index.DB_PATH) not in day_index._READY
+
+
+@pytest.mark.asyncio
+async def test_late_success_does_not_restart_a_stopped_pass(monkeypatch):
+    runtime.set("model", "main/model")
+    monkeypatch.setattr(config, "_config", {"base_url": "http://localhost/v1"})
+    monkeypatch.setattr(day_indexer, "MAX_CONSECUTIVE_FAILURES", 1)
+    monkeypatch.setattr(day_indexer, "CONCURRENCY", 2)
+    c = _conv()
+    for d in range(1, 5):
+        _msg(c, f"2026-11-0{d}T10:00:00", "x")
+    failed = day_indexer.asyncio.Event()
+
+    async def create(**kw):
+        prompt = kw["messages"][0]["content"]
+        if "2026-11-04" in prompt:
+            failed.set()
+            raise RuntimeError("provider down")
+        await failed.wait()  # in flight when the pass stops, then succeeds
+        await day_indexer.asyncio.sleep(0)
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="topic"))]
+        )
+
+    client = _client(create)
+    await day_indexer.index_due_days(client)
+    assert client.chat.completions.create.await_count == 2
+    assert day_indexer._state.untried
+
+
+@pytest.mark.asyncio
+async def test_untried_days_retry_when_the_pause_ends(monkeypatch):
+    now = day_indexer.time.monotonic()
+    monkeypatch.setattr(day_indexer._state, "failures", {"2026-11-01": (5, now + 9000)})
+    monkeypatch.setattr(day_indexer._state, "paused_until", now + 300)
+    monkeypatch.setattr(day_indexer._state, "untried", True)
+    day_indexer._schedule_retry()
+    loop = day_indexer.asyncio.get_running_loop()
+    assert day_indexer._state.retry.when() - loop.time() < 400
+    day_indexer._state.retry.cancel()
+    day_indexer._state.retry = None
+
+
+def test_transcript_stays_within_cap_with_skewed_lengths(monkeypatch):
+    monkeypatch.setattr(day_indexer, "MAX_DAY_CHARS", 2_000)
+    msgs = [
+        {
+            "conversation_id": 1,
+            "role": "user",
+            "content": ("y" * 900 if i % 5 == 0 else "s"),
+        }
+        for i in range(200)
+    ]
+    text = day_indexer.build_transcript(msgs)
+    assert len(text) <= 2_000
+    assert text.count("\n") >= 1
+
+
+def test_delete_forgets_the_days_keywords():
+    c = _conv()
+    _msg(c, "2026-09-01T10:00:00", "a")
+    day_index.save_keywords("2026-09-01", ["old topic"], 1)
+    day_index.save_keywords("2026-09-02", ["kept"], 1)
+    assert day_index.conversation_days(c) == ["2026-09-01"]
+    day_index.forget_days(day_index.conversation_days(c))
+    assert day_index.keywords_for("2026-09-01") is None
+    assert day_index.keywords_for("2026-09-02") == "kept"
+
+
+def test_list_conversations_pages_with_offset(monkeypatch):
+    monkeypatch.setattr("app.tools.conversation_history.PAGE_CHARS", 600)
+    monkeypatch.setattr("app.tools.conversation_history.LIST_RESERVE_CHARS", 100)
+    ids = []
+    for i in range(10):
+        ids.append(_conv("n" * 60 + str(i)))
+        _msg(ids[-1], f"2026-10-01T08:00:0{i}", "x")
+    seen, offset = [], 0
+    for _ in range(10):
+        out = ListConversationsTool.call(date="2026-10-01", offset=offset)
+        seen += [i for i in ids if f"[{i}]" in out]
+        if "offset=" not in out:
+            break
+        offset = int(out.split("offset=")[1].split(".")[0])
+    assert sorted(seen) == sorted(ids)

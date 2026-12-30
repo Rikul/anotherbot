@@ -121,11 +121,13 @@ def _connect() -> Iterator[sqlite3.Connection]:
 
 
 def _has_messages_table(conn: sqlite3.Connection) -> bool:
-    return bool(
-        conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages'"
-        ).fetchone()
-    )
+    """Whether ``messages`` exists with its ``conversation_id`` column.
+
+    An older database gains that column when ``ConversationStore`` first
+    opens it; until then the index and these reads wait (no error at startup).
+    """
+    cols = conn.execute("PRAGMA table_info(messages)").fetchall()
+    return any(col[1] == "conversation_id" for col in cols)
 
 
 def _has_conversations_table(conn: sqlite3.Connection) -> bool:
@@ -232,6 +234,32 @@ def save_keywords(day: str, keywords: list[str], message_count: int) -> None:
         )
 
 
+def conversation_days(conversation_id: int) -> list[str]:
+    """Local dates on which a conversation has messages."""
+    with _connect() as conn:
+        if not _has_messages_table(conn):
+            return []
+        rows = conn.execute(
+            f"SELECT DISTINCT {_DAY} FROM messages m WHERE m.conversation_id = ?",
+            (conversation_id,),
+        ).fetchall()
+    return [d for (d,) in rows if d]
+
+
+def forget_days(days: list[str]) -> None:
+    """Drop the stored keywords of ``days`` so they are made again.
+
+    Used after a delete: a day's message count alone could match its old row
+    again (other messages added meanwhile) and keep the deleted topics.
+    """
+    if not days:
+        return
+    with _connect() as conn:
+        conn.executemany(
+            "DELETE FROM day_keywords WHERE date = ?", [(d,) for d in days]
+        )
+
+
 def days_between(start: str, end: str) -> list[tuple[str, str]]:
     """Stored ``(date, keywords)`` from ``start`` to ``end`` (inclusive), newest first."""
     with _connect() as conn:
@@ -277,11 +305,14 @@ def day_messages(day: str) -> list[dict]:
     ]
 
 
-def conversations_between(start: str, end: str, limit: int = 100) -> list[dict]:
+def conversations_between(
+    start: str, end: str, limit: int = 100, offset: int = 0
+) -> list[dict]:
     """Conversations with messages from ``start`` to ``end`` (dates, inclusive).
 
     Each has ``id``, ``name``, ``channel``, ``messages`` (in that range),
-    ``first`` and ``last`` (timestamps in the range), newest first.
+    ``first`` and ``last`` (timestamps in the range), newest first, skipping
+    the first ``offset``.
     """
     with _connect() as conn:
         if not _has_messages_table(conn):
@@ -293,8 +324,9 @@ def conversations_between(start: str, end: str, limit: int = 100) -> list[dict]:
             f"SELECT m.conversation_id, {cols}, count(*), min(m.timestamp), "
             f"max(m.timestamp) FROM messages m {join}"
             f"WHERE {_DAY} BETWEEN ? AND ? AND m.conversation_id IS NOT NULL "
-            "GROUP BY m.conversation_id ORDER BY max(m.timestamp) DESC LIMIT ?",
-            (start, end, limit),
+            "GROUP BY m.conversation_id ORDER BY max(m.timestamp) DESC, "
+            "m.conversation_id DESC LIMIT ? OFFSET ?",
+            (start, end, limit, max(0, offset)),
         ).fetchall()
     return [
         {
