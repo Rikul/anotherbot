@@ -183,7 +183,9 @@ async def test_index_due_days_skips_rejected_model(monkeypatch):
     async def create(model, messages):
         if model == bad:
             raise openai.NotFoundError(
-                "no model", response=httpx.Response(404, request=req), body=None
+                f"No endpoints found for {model}.",
+                response=httpx.Response(404, request=req),
+                body=None,
             )
         assert "talk about sqlite wal" in messages[0]["content"]
         return _chat("SQLite, WAL mode")
@@ -389,3 +391,18 @@ async def test_failed_run_still_arms_a_retry(monkeypatch):
     monkeypatch.setattr("app.core.client.Client", MagicMock())
     await day_indexer._run()
     assert calls and calls[0] > 200
+
+
+@pytest.mark.asyncio
+async def test_plain_404_does_not_reject_model(monkeypatch):
+    monkeypatch.setattr(day_indexer, "_rejected", set())
+    runtime.set("model", "main/model")
+    monkeypatch.setattr(config, "_config", {"base_url": "https://openrouter.ai/api/v1"})
+    c = _conv()
+    _msg(c, "2026-12-01T10:00:00", "a")
+    req = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+    err = openai.NotFoundError(
+        "Not Found", response=httpx.Response(404, request=req), body=None
+    )
+    assert await day_indexer.index_due_days(_client(err)) == 0
+    assert day_indexer._rejected == set()

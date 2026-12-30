@@ -162,11 +162,10 @@ async def _ask(client, prompt: str) -> str | None:
                 messages=[{"role": "user", "content": prompt}],
             )
         except (openai.NotFoundError, openai.BadRequestError) as e:
-            # A 400 can be about this request (content filter, size), not the
-            # model: only one that names the model rules the model out.
-            unknown_model = isinstance(
-                e, openai.NotFoundError
-            ) or _UNKNOWN_MODEL.search(str(e))
+            # A 400 can be about this request (content filter, size) and a 404
+            # about a path or proxy, not the model: only an error that says
+            # the model is unknown rules it out.
+            unknown_model = _UNKNOWN_MODEL.search(str(e))
             if model == models[-1] or not unknown_model:
                 raise
             log.warning("Keyword model %s rejected (%s); trying the next one", model, e)
