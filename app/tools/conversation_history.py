@@ -240,7 +240,9 @@ class GetConversationTool(Tool):
             return f"Error reading conversation {conv_id}: {e}"
         if info is None and not total:
             return f"Error: no conversation with id {conv_id}."
-        name = info["name"] if info else "(deleted)"
+        # Capped like list_conversations: the header sits outside PAGE_CHARS.
+        name = (info["name"] or "") if info else "(deleted)"
+        name = name[:MAX_NAME_CHARS]
         channel = info["channel"] if info else "?"
         scope = f" on {day}" if day else ""
         header = (

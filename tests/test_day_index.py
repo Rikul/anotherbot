@@ -669,3 +669,35 @@ def test_get_conversation_reads_bounded_content():
     assert total == 1 and len(rows[0]["content"]) == 100 and rows[0]["length"] == 50_000
     out = GetConversationTool.call(conversation_id=c)
     assert "[50000 chars, cut]" in out
+
+
+def test_get_conversation_caps_a_long_name():
+    from app.tools.conversation_history import MAX_NAME_CHARS
+
+    c = _conv("q" * 5000)
+    _msg(c, "2026-08-02T10:00:00", "hi")
+    out = GetConversationTool.call(conversation_id=c)
+    assert "q" * MAX_NAME_CHARS in out and "q" * (MAX_NAME_CHARS + 1) not in out
+
+
+def test_a_claimed_day_is_left_to_its_owner():
+    assert day_index.claim_day("2026-07-01", "a", now=1000.0)
+    assert not day_index.claim_day("2026-07-01", "b", now=1001.0)
+    assert day_index.claim_day("2026-07-01", "a", now=1002.0)  # own claim renews
+    # A crashed owner's claim lapses.
+    assert day_index.claim_day("2026-07-01", "b", now=1002.0 + day_index.CLAIM_SECS + 1)
+    day_index.release_day("2026-07-01", "b")
+    assert day_index.claim_day("2026-07-01", "a", now=1003.0)
+
+
+@pytest.mark.asyncio
+async def test_day_claimed_by_another_process_is_skipped(monkeypatch):
+    runtime.set("model", "main/model")
+    monkeypatch.setattr(config, "_config", {"base_url": "http://localhost/v1"})
+    c = _conv()
+    _msg(c, "2026-06-01T10:00:00", "a")
+    _msg(c, "2026-06-01T10:00:01", "b", "assistant")
+    assert day_index.claim_day("2026-06-01", "other-process")
+    client = _client(AssertionError("no request expected"))
+    assert await day_indexer.index_due_days(client) == 0
+    assert "2026-06-01" not in day_indexer._state.failures

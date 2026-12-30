@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date, datetime
@@ -71,6 +72,18 @@ _SCHEMA = """
     )
 """
 
+# A day being indexed, so two processes on one database (the TUI and the
+# background server) don't both pay for it. ``until`` is a Unix time: a claim
+# left by a crashed process lapses.
+_CLAIMS_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS day_index_claims (
+        date  TEXT PRIMARY KEY,
+        owner TEXT NOT NULL,
+        until REAL NOT NULL
+    )
+"""
+CLAIM_SECS = 600
+
 # Message timestamps are local ``datetime.now().isoformat()``: the first ten
 # characters are the local date.
 _DAY = "substr(m.timestamp, 1, 10)"
@@ -95,6 +108,7 @@ def ensure_schema() -> None:
     try:
         with conn:
             conn.execute(_SCHEMA)
+            conn.execute(_CLAIMS_SCHEMA)
             if not _has_messages_table(conn):
                 return  # index the dates once messages exist (next call)
             # Lets the per-day counts (run after every turn) read an index
@@ -221,6 +235,27 @@ def days_to_index(today: str | None = None) -> list[str]:
                 # Fewer than indexed: messages were deleted, so drop their topics now.
                 due.append(day)
     return sorted(due, reverse=True)
+
+
+def claim_day(day: str, owner: str, now: float | None = None) -> bool:
+    """Claim ``day`` for indexing; False when another owner holds a live claim."""
+    now = time.time() if now is None else now
+    with _connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO day_index_claims (date, owner, until) VALUES (?, ?, ?) "
+            "ON CONFLICT(date) DO UPDATE SET owner=excluded.owner, until=excluded.until "
+            "WHERE day_index_claims.until < ? OR day_index_claims.owner = excluded.owner",
+            (day, owner, now + CLAIM_SECS, now),
+        )
+        return cur.rowcount == 1
+
+
+def release_day(day: str, owner: str) -> None:
+    """Drop ``owner``'s claim on ``day``."""
+    with _connect() as conn:
+        conn.execute(
+            "DELETE FROM day_index_claims WHERE date = ? AND owner = ?", (day, owner)
+        )
 
 
 def save_keywords(day: str, keywords: list[str], message_count: int) -> None:

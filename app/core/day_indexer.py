@@ -13,8 +13,11 @@ Everything here is best-effort: failures are logged, never raised.
 from __future__ import annotations
 
 import asyncio
+import os
 import re
+import sqlite3
 import time
+import uuid
 from urllib.parse import urlparse
 
 import openai
@@ -110,6 +113,8 @@ class _State:  # pylint: disable=too-few-public-methods,too-many-instance-attrib
 
 
 _state = _State()
+# This process's name on day claims (see day_index.claim_day).
+_OWNER = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
 # Cheap models an unknown-model error ruled out -> when to try them again. Not
 # forever: OpenRouter's "no endpoints found" can also be a passing routing or
 # account limit, and the fallback may be the full-price main model.
@@ -266,6 +271,8 @@ async def index_due_days(client) -> int:
             if stopped[0]:
                 _state.untried = True
                 return False  # the run has given up
+            if not await asyncio.to_thread(day_index.claim_day, day, _OWNER):
+                return False  # another process is indexing it
             try:
                 stored = await index_day(client, day)
             except Exception as e:  # pylint: disable=broad-exception-caught  # best-effort, keep going
@@ -282,12 +289,21 @@ async def index_due_days(client) -> int:
                         streak[0],
                     )
                 return False
+            finally:
+                await asyncio.to_thread(_release, day)
             streak[0] = 0
             _state.failures.pop(day, None)
             return stored
 
     results = await asyncio.gather(*(one(d) for d in days))
     return sum(results)
+
+
+def _release(day: str) -> None:
+    try:
+        day_index.release_day(day, _OWNER)
+    except sqlite3.Error as e:  # the claim lapses after CLAIM_SECS anyway
+        log.warning("Could not release the keyword claim on %s: %s", day, e)
 
 
 def _schedule_retry() -> None:
