@@ -135,6 +135,8 @@ def test_get_conversation_pages(monkeypatch):
     nxt = int(first.rsplit("offset=", 1)[1].rstrip("."))
     second = GetConversationTool.call(conversation_id=c, offset=nxt)
     assert f"message number {nxt}" in second and "message number 0 " not in second
+    by_day = GetConversationTool.call(conversation_id=c, date="2026-12-29")
+    assert "call again with date=2026-12-29 and offset=" in by_day
 
 
 def test_tools_are_read_only():

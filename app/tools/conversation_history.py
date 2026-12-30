@@ -41,9 +41,9 @@ def _message_line(index: int, message: dict) -> str:
     return f"[{index}] {when} {message['role']}: {text}"
 
 
-def _page(messages: list[dict], start: int, total: int) -> str:
+def _page(messages: list[dict], start: int, total: int, day: str | None) -> str:
     """``messages`` (starting at index ``start`` of ``total``) within PAGE_CHARS,
-    plus a note giving the next offset."""
+    plus a note giving the next call (with ``day``: offsets count within it)."""
     lines, used, i = [], 0, start
     for message in messages:
         line = _message_line(i, message)
@@ -53,7 +53,8 @@ def _page(messages: list[dict], start: int, total: int) -> str:
         used += len(line) + 1
         i += 1
     if i < total:
-        lines.append(f"… {total - i} more; call again with offset={i}.")
+        again = f"date={day} and offset={i}" if day else f"offset={i}"
+        lines.append(f"… {total - i} more; call again with {again}.")
     return "\n".join(lines)
 
 
@@ -236,4 +237,4 @@ class GetConversationTool(Tool):
         )
         if not messages:
             return f"{header}\nNo messages from offset {start}."
-        return header + "\n" + _page(messages, start, total)
+        return header + "\n" + _page(messages, start, total, day)
