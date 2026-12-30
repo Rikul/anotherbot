@@ -459,3 +459,15 @@ def test_day_messages_in_time_order_across_conversations():
     _msg(a, "2026-12-01T11:00:00", "third")
     texts = [m["content"] for m in day_index.day_messages("2026-12-01")]
     assert texts == ["first", "second", "third"]
+
+
+def test_keyword_prompt_asks_for_specific_names():
+    prompt = day_indexer._PROMPT.lower()
+    assert "generic" in prompt and "refactoring" in prompt
+    assert prompt.startswith(fake_llm_prefix().lower())
+
+
+def fake_llm_prefix():
+    from tests.e2e.fake_llm import KEYWORDS_PREFIX
+
+    return KEYWORDS_PREFIX

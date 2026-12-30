@@ -73,10 +73,21 @@ _UNKNOWN_MODEL = re.compile(
 
 _PROMPT = (
     "Below are the messages a user exchanged with their assistant on {day}, "
-    "from {conversations} conversation(s). List up to {max_keywords} short "
-    "keywords (one to three words each) that best describe what was discussed: "
-    "topics, projects, tools, places, people. Most important first. Reply with "
-    "the keywords only, comma-separated, nothing else.\n\n{transcript}"
+    "from {conversations} conversation(s). List up to {max_keywords} keywords "
+    "(one to three words each) that would let someone find this day again "
+    "among hundreds of others.\n"
+    "Use specific names: projects, repositories, products, files, functions, "
+    "features, bugs, error messages, tools, libraries, models, places, people "
+    "and subjects (e.g. \"stripe webhooks\", \"invoice parser\", "
+    "\"postgres migration\", \"nvidia driver downgrade\").\n"
+    "Leave out generic activities that could describe almost any day, alone or "
+    "as the whole keyword: code review, refactoring, test coverage, unit tests, "
+    "bug fixes, git pull, restart, pr review, documentation, grammar or writing "
+    "edits, rewording, feedback, phrasing. Name what the activity was about "
+    "instead (\"invoice parser refactor\", not \"refactoring\").\n"
+    "Fewer is better than vague: a quiet day may need only two or three. Most "
+    "distinctive first. Reply with the keywords only, comma-separated, nothing "
+    "else.\n\n{transcript}"
 )
 
 
