@@ -276,6 +276,9 @@ async def _run() -> None:
             # A pause set during this pass also stops the queued re-run.
             if not _state.again or time.monotonic() < _state.paused_until:
                 break
-        _schedule_retry()
     except Exception as e:  # pylint: disable=broad-exception-caught  # background, best-effort
+        # E.g. "database is locked" while channels write: try the run again
+        # after a pause instead of waiting for the next turn.
         log.warning("Conversation keyword indexing failed: %s", e)
+        _state.paused_until = time.monotonic() + RETRY_BASE_SECS
+    _schedule_retry()

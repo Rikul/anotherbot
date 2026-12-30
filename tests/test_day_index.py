@@ -372,3 +372,20 @@ def test_list_conversation_lines_stay_within_budget(monkeypatch):
     assert "n" * 81 not in out
     assert "older conversations left out" in out
     assert len(out) < 700
+
+
+@pytest.mark.asyncio
+async def test_failed_run_still_arms_a_retry(monkeypatch):
+    calls = []
+    loop = __import__("asyncio").get_running_loop()
+    monkeypatch.setattr(
+        loop, "call_later", lambda delay, fn: calls.append(delay) or MagicMock()
+    )
+
+    async def boom(client):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(day_indexer, "index_due_days", boom)
+    monkeypatch.setattr("app.core.client.Client", MagicMock())
+    await day_indexer._run()
+    assert calls and calls[0] > 200
