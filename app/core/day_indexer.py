@@ -67,7 +67,8 @@ MAX_CONSECUTIVE_FAILURES = 8
 _UNKNOWN_MODEL = re.compile(
     r"(not a valid model|invalid model(?:[ _-]?(?:id|name))?"
     r"(?![ _-]?(?:param|response|output|input|config|setting|format))"
-    r"|model[ _-]?not[ _-]?found|unknown model|no such model|model .{0,80}(does not exist|is not supported|not available"
+    r"|model[ _-]?not[ _-]?found|unknown model|no such model"
+    r"|model .{0,80}(does not exist|is not supported|not available"
     r"|has been deprecated|was decommissioned)|no endpoints found)",
     re.IGNORECASE,
 )
@@ -92,7 +93,7 @@ _PROMPT = (
 )
 
 
-class _State:  # pylint: disable=too-few-public-methods  # mutable module state
+class _State:  # pylint: disable=too-few-public-methods,too-many-instance-attributes  # mutable module state
     enabled = False
     task: asyncio.Task | None = None
     again = False  # a turn ended during the run: run once more when it's done
