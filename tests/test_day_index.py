@@ -324,14 +324,25 @@ def test_list_keywords_stay_within_budget(monkeypatch):
 async def test_failed_run_schedules_a_retry(monkeypatch):
     calls = []
     loop = __import__("asyncio").get_running_loop()
-    monkeypatch.setattr(loop, "call_later", lambda delay, fn: calls.append(delay))
+    handles = []
+
+    def fake_call_later(delay, fn):
+        calls.append(delay)
+        handles.append(MagicMock())
+        return handles[-1]
+
+    monkeypatch.setattr(loop, "call_later", fake_call_later)
     day_indexer._state.failures["2026-12-01"] = (1, day_indexer.time.monotonic() + 300)
     day_indexer._schedule_retry()
     assert calls and 290 < calls[0] <= 300
+    day_indexer._schedule_retry()  # replaces the pending one
+    handles[0].cancel.assert_called_once()
+    assert len(calls) == 2
     day_indexer._state.failures.clear()
     calls.clear()
     day_indexer._schedule_retry()
     assert calls == []
+    handles[1].cancel.assert_called_once()
 
 
 def test_unknown_model_patterns():

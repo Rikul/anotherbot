@@ -87,6 +87,7 @@ class _State:  # pylint: disable=too-few-public-methods  # mutable module state
 
     def __init__(self) -> None:
         self.failures: dict[str, tuple[int, float]] = {}  # day -> (count, retry at)
+        self.retry: asyncio.TimerHandle | None = None  # the one pending retry
 
 
 _state = _State()
@@ -240,6 +241,9 @@ async def index_due_days(client) -> int:
 def _schedule_retry() -> None:
     """Without waiting for a turn, run again when the next failed day (or the
     pause) is due, so a failed backfill finishes while the app is idle."""
+    if _state.retry:
+        _state.retry.cancel()  # keep a single pending retry
+        _state.retry = None
     now = time.monotonic()
     retries = [retry for _, retry in _state.failures.values()]
     target = min(retries) if retries else None
@@ -247,7 +251,9 @@ def _schedule_retry() -> None:
         target = max(target or 0.0, _state.paused_until)
     if target is None:
         return
-    asyncio.get_running_loop().call_later(max(1.0, target - now), schedule)
+    _state.retry = asyncio.get_running_loop().call_later(
+        max(1.0, target - now), schedule
+    )
 
 
 def _note_failure(day: str) -> None:
