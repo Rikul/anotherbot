@@ -200,11 +200,12 @@ async def index_day(client, day: str) -> bool:
 async def index_due_days(client) -> int:
     """Index every day that needs it. Returns how many were stored."""
     now = time.monotonic()
-    days = [
-        d
-        for d in await asyncio.to_thread(day_index.days_to_index)
-        if _state.failures.get(d, (0, 0.0))[1] <= now
-    ]
+    due = await asyncio.to_thread(day_index.days_to_index)
+    # Forget failures of days no longer due (deleted, or done meanwhile), so
+    # no retry is armed for a day that will never run.
+    for day in set(_state.failures) - set(due):
+        del _state.failures[day]
+    days = [d for d in due if _state.failures.get(d, (0, 0.0))[1] <= now]
     if not days:
         return 0
     log.info("Indexing conversation keywords for %d day(s)", len(days))

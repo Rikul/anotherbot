@@ -352,3 +352,11 @@ def test_unknown_model_patterns():
     assert hit("No endpoints found for google/gemini-x.")
     assert not hit("This model's maximum context length is 8192 tokens")
     assert not hit("Content flagged by the model's safety filter")
+
+
+@pytest.mark.asyncio
+async def test_failures_of_days_no_longer_due_are_dropped():
+    day_indexer._state.failures["2020-01-01"] = (1, 0.0)  # no messages that day
+    client = _client(AssertionError("no request expected"))
+    assert await day_indexer.index_due_days(client) == 0
+    assert day_indexer._state.failures == {}
