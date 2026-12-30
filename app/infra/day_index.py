@@ -14,6 +14,7 @@ conversation) is indexed again (``days_to_index``).
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -28,6 +29,10 @@ DB_PATH: Path = APP_DB
 
 MAX_KEYWORDS = 10
 MAX_KEYWORD_CHARS = 40
+MAX_KEYWORD_WORDS = 4
+# Characters a keyword may not keep (everything but letters, digits, spaces
+# and - . + # / &).
+_KEYWORD_DROP = re.compile(r"[^\w\s.+#/&-]")
 
 # Today's row is made once the day has this many messages (one turn), and made
 # again each time this many more have arrived since, so it stays current
@@ -114,13 +119,21 @@ def _has_conversations_table(conn: sqlite3.Connection) -> bool:
 
 
 def clean_keywords(keywords: list[str]) -> list[str]:
-    """Lowercase, trim, drop empty and repeated keywords, keep ``MAX_KEYWORDS``."""
+    """Lowercase, trim, drop empty and repeated keywords, keep ``MAX_KEYWORDS``.
+
+    Keywords reach every system prompt and come from conversation text (web
+    and tool output included), so only letters, digits, spaces and
+    ``- . + # / &`` are kept (never ``<``/``>``, which could close the fence)
+    and a "keyword" of more than ``MAX_KEYWORD_WORDS`` words (a sentence, an
+    instruction) is dropped.
+    """
     seen: list[str] = []
     for word in keywords:
-        # No "<" or ">": a keyword must never close the prompt's fence tag.
-        word = str(word).replace(",", " ").replace("<", " ").replace(">", " ")
-        word = " ".join(word.split()).strip(" .;:-\"'`*#")
+        word = _KEYWORD_DROP.sub(" ", str(word).replace("_", " "))
+        word = " ".join(word.split()).strip(" .-/&")
         word = word.lower()[:MAX_KEYWORD_CHARS].strip()
+        if len(word.split()) > MAX_KEYWORD_WORDS:
+            continue
         if word and word not in seen:
             seen.append(word)
         if len(seen) == MAX_KEYWORDS:
