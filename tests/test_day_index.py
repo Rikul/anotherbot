@@ -332,3 +332,12 @@ async def test_failed_run_schedules_a_retry(monkeypatch):
     calls.clear()
     day_indexer._schedule_retry()
     assert calls == []
+
+
+def test_unknown_model_patterns():
+    hit = day_indexer._UNKNOWN_MODEL.search
+    assert hit("foo/bar is not a valid model ID")
+    assert hit("The model `gpt-x` does not exist or you do not have access to it.")
+    assert hit("No endpoints found for google/gemini-x.")
+    assert not hit("This model's maximum context length is 8192 tokens")
+    assert not hit("Content flagged by the model's safety filter")

@@ -13,6 +13,7 @@ Everything here is best-effort: failures are logged, never raised.
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from urllib.parse import urlparse
 
@@ -59,6 +60,15 @@ MAX_DAY_CHARS = 12_000
 RETRY_BASE_SECS = 300
 RETRY_MAX_SECS = 6 * 3600
 MAX_CONSECUTIVE_FAILURES = 8
+
+# 400 messages that mean the model id itself is unknown (not that one request
+# was refused): OpenRouter, OpenAI, Google and others' wording.
+_UNKNOWN_MODEL = re.compile(
+    r"(not a valid model|invalid model|model[ _-]?not[ _-]?found|unknown model"
+    r"|no such model|model .{0,80}(does not exist|is not supported|not available"
+    r"|has been deprecated|was decommissioned)|no endpoints found)",
+    re.IGNORECASE,
+)
 
 _PROMPT = (
     "Below are the messages a user exchanged with their assistant on {day}, "
@@ -153,9 +163,9 @@ async def _ask(client, prompt: str) -> str | None:
         except (openai.NotFoundError, openai.BadRequestError) as e:
             # A 400 can be about this request (content filter, size), not the
             # model: only one that names the model rules the model out.
-            unknown_model = (
-                isinstance(e, openai.NotFoundError) or "model" in str(e).lower()
-            )
+            unknown_model = isinstance(
+                e, openai.NotFoundError
+            ) or _UNKNOWN_MODEL.search(str(e))
             if model == models[-1] or not unknown_model:
                 raise
             log.warning("Keyword model %s rejected (%s); trying the next one", model, e)
@@ -256,7 +266,8 @@ async def _run() -> None:
         while True:
             _state.again = False
             await index_due_days(client)
-            if not _state.again:
+            # A pause set during this pass also stops the queued re-run.
+            if not _state.again or time.monotonic() < _state.paused_until:
                 break
         _schedule_retry()
     except Exception as e:  # pylint: disable=broad-exception-caught  # background, best-effort
