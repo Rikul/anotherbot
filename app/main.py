@@ -14,7 +14,7 @@ from .cli.cli import run_cli
 from .core import mcp_manager as mcp
 from .core import day_indexer, runtime
 from .core.mcp_manager import initialize_mcp
-from .infra import restart, tracer
+from .infra import day_index, restart, tracer
 from .infra.app_logging import log, setup_logging
 from .infra.setup import ensure_home_dir
 
@@ -112,7 +112,9 @@ async def main():
     try:
         await initialize_mcp()
         if args.command == "background" or args.prompt is None:
-            # Keyword index of past conversation days (not for one-shot -p runs).
+            # Keyword index of past conversation days (not for one-shot -p
+            # runs). The first date-index build runs here, off the loop.
+            await asyncio.to_thread(day_index.ensure_schema)
             day_indexer.enable()
         if args.command == "cli":
             await run_cli(

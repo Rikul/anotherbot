@@ -18,6 +18,10 @@ MAX_MESSAGE_CHARS = 4000
 # Messages read for one page: more than fit in PAGE_CHARS (each line is at
 # least ~25 characters), so the page is only ever cut by the character budget.
 PAGE_MESSAGES = PAGE_CHARS // 25
+MAX_NAME_CHARS = 80
+# Kept free by the conversation lines of list_conversations for its notes and
+# keyword lines.
+LIST_RESERVE_CHARS = 3000
 
 
 def _parse_date(value, field: str) -> str:
@@ -51,6 +55,16 @@ def _page(messages: list[dict], start: int, total: int) -> str:
     if i < total:
         lines.append(f"… {total - i} more; call again with offset={i}.")
     return "\n".join(lines)
+
+
+def _conversation_line(conv: dict) -> str:
+    when = conv["first"][:16].replace("T", " ")
+    last = conv["last"][:16].replace("T", " ")
+    name = (conv["name"] or "(deleted)")[:MAX_NAME_CHARS]
+    return (
+        f"- [{conv['id']}] {name} ({conv['channel'] or '?'}): "
+        f"{conv['messages']} messages, {when} – {last}"
+    )
 
 
 def _keyword_lines(keywords: list[tuple[str, str]], used: int) -> list[str]:
@@ -127,13 +141,19 @@ class ListConversationsTool(Tool):
         more = len(convs) > MAX_LISTED_CONVERSATIONS
         convs = convs[:MAX_LISTED_CONVERSATIONS]
         lines = [f"Conversations on {span} (newest first):"]
-        for c in convs:
-            when = c["first"][:16].replace("T", " ")
-            last = c["last"][:16].replace("T", " ")
-            lines.append(
-                f"- [{c['id']}] {c['name'] or '(deleted)'} ({c['channel'] or '?'}): "
-                f"{c['messages']} messages, {when} – {last}"
-            )
+        used = len(lines[0]) + 1
+        for n, c in enumerate(convs):
+            line = _conversation_line(c)
+            # Leave room for the notes and some keyword lines.
+            if used + len(line) > PAGE_CHARS - LIST_RESERVE_CHARS:
+                lines.append(
+                    f"… {len(convs) - n} older conversations left out; "
+                    "narrow the date range."
+                )
+                more = False  # this note already says so
+                break
+            lines.append(line)
+            used += len(line) + 1
         if more:
             lines.append(
                 f"… more than {MAX_LISTED_CONVERSATIONS}; narrow the date range."

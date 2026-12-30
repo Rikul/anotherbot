@@ -53,22 +53,45 @@ _SCHEMA = """
 _DAY = "substr(m.timestamp, 1, 10)"
 
 
-@contextmanager
-def _connect() -> Iterator[sqlite3.Connection]:
-    """A connection with the table in place, committed and closed on exit."""
+# Databases whose table and index this process has created: the DDL (and the
+# one-time index build over every message) runs once, not on every read.
+_READY: set[Path] = set()
+
+
+def ensure_schema() -> None:
+    """Create the table, and the date index once ``messages`` exists.
+
+    ``main()`` calls it in a thread at startup so the first index build
+    doesn't run on the event loop (the prompt path reads this module).
+    """
     path = Path(DB_PATH)
+    if path in _READY:
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = get_db_connection(path)
     try:
         with conn:
             conn.execute(_SCHEMA)
-            if _has_messages_table(conn):
-                # Lets the per-day counts (run after every turn) read an index
-                # instead of every message.
-                conn.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_messages_day ON messages("
-                    "substr(timestamp, 1, 10), conversation_id)"
-                )
+            if not _has_messages_table(conn):
+                return  # index the dates once messages exist (next call)
+            # Lets the per-day counts (run after every turn) read an index
+            # instead of every message.
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_messages_day ON messages("
+                "substr(timestamp, 1, 10), conversation_id)"
+            )
+        _READY.add(path)
+    finally:
+        conn.close()
+
+
+@contextmanager
+def _connect() -> Iterator[sqlite3.Connection]:
+    """A connection with the schema in place, committed and closed on exit."""
+    ensure_schema()
+    conn = get_db_connection(Path(DB_PATH))
+    try:
+        with conn:
             yield conn
     finally:
         conn.close()

@@ -360,3 +360,15 @@ async def test_failures_of_days_no_longer_due_are_dropped():
     client = _client(AssertionError("no request expected"))
     assert await day_indexer.index_due_days(client) == 0
     assert day_indexer._state.failures == {}
+
+
+def test_list_conversation_lines_stay_within_budget(monkeypatch):
+    monkeypatch.setattr("app.tools.conversation_history.PAGE_CHARS", 600)
+    monkeypatch.setattr("app.tools.conversation_history.LIST_RESERVE_CHARS", 100)
+    for i in range(10):
+        c = _conv("n" * 200)
+        _msg(c, f"2026-10-01T08:00:0{i}", "x")
+    out = ListConversationsTool.call(date="2026-10-01")
+    assert "n" * 81 not in out
+    assert "older conversations left out" in out
+    assert len(out) < 700
