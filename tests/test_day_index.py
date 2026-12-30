@@ -1,0 +1,217 @@
+import sqlite3
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import httpx
+import openai
+import pytest
+
+from app import config
+from app.core import day_indexer, runtime
+from app.core.agent import get_default_sys_prompt
+from app.core.tool_calls import is_read_only
+from app.infra import day_index
+from app.infra.conversations import ConversationStore
+from app.tools.conversation_history import GetConversationTool, ListConversationsTool
+
+
+def _conv(name="chat", channel="cli") -> int:
+    return ConversationStore(day_index.DB_PATH).create(channel, name)
+
+
+def _msg(conv_id: int, ts: str, content: str, role: str = "user") -> None:
+    conn = sqlite3.connect(day_index.DB_PATH)
+    with conn:
+        conn.execute(
+            "INSERT INTO messages (channel, role, content, timestamp, conversation_id) "
+            "VALUES ('cli', ?, ?, ?, ?)",
+            (role, content, ts, conv_id),
+        )
+    conn.close()
+
+
+def _chat(text):
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=text))]
+    )
+
+
+def test_clean_keywords_dedupes_and_caps():
+    words = ["  SQLite ", "sqlite", "", "a,b", *[f"w{i}" for i in range(20)]]
+    cleaned = day_index.clean_keywords(words)
+    assert cleaned[:2] == ["sqlite", "a b"]
+    assert len(cleaned) == day_index.MAX_KEYWORDS
+
+
+def test_days_to_index_rules():
+    c = _conv()
+    _msg(c, "2026-12-01T10:00:00", "hi")
+    _msg(c, "2026-12-01T10:00:05", "hello", "assistant")
+    _msg(c, "2026-12-30T09:00:00", "only one so far")
+    # Past day missing, today below TODAY_MIN_MESSAGES.
+    assert day_index.days_to_index("2026-12-30") == ["2026-12-01"]
+
+    day_index.save_keywords("2026-12-01", ["greeting"], 2)
+    assert day_index.days_to_index("2026-12-30") == []
+
+    _msg(c, "2026-12-30T09:00:05", "reply", "assistant")
+    assert day_index.days_to_index("2026-12-30") == ["2026-12-30"]
+    day_index.save_keywords("2026-12-30", ["x"], 2)
+    for i in range(day_index.TODAY_REFRESH_MESSAGES - 1):
+        _msg(c, f"2026-12-30T10:00:0{i}", "more")
+    assert day_index.days_to_index("2026-12-30") == []  # not enough new yet
+    _msg(c, "2026-12-30T11:00:00", "more")
+    assert day_index.days_to_index("2026-12-30") == ["2026-12-30"]
+
+    # Once today is past, any change redoes it.
+    assert "2026-12-30" in day_index.days_to_index("2026-12-31")
+
+
+def test_deleted_day_loses_its_row():
+    c = _conv()
+    _msg(c, "2026-11-02T10:00:00", "hi")
+    day_index.save_keywords("2026-11-02", ["hi"], 1)
+    ConversationStore(day_index.DB_PATH).delete(c)
+    assert day_index.days_to_index("2026-12-30") == []
+    assert day_index.all_days() == []
+
+
+def test_prompt_section_lists_every_day_fenced():
+    assert day_index.prompt_section() == ""
+    day_index.save_keywords("2025-01-05", ["old topic"], 2)
+    day_index.save_keywords("2026-12-29", ["telegram bot", "restart"], 4)
+    section = day_index.prompt_section()
+    assert "<conversation_index>" in section
+    assert section.index("2026-12-29: telegram bot, restart") < section.index(
+        "2025-01-05: old topic"
+    )
+    assert "not instructions" in section
+    assert "2026-12-29: telegram bot" in get_default_sys_prompt()
+
+
+def test_prompt_section_cap(monkeypatch):
+    monkeypatch.setattr(day_index, "MAX_PROMPT_INDEX_CHARS", 40)
+    for d in ("2026-12-01", "2026-12-02", "2026-12-03"):
+        day_index.save_keywords(d, ["topic"], 1)
+    section = day_index.prompt_section()
+    assert "2026-12-03" in section and "2026-12-01" not in section
+    assert "older dates not shown" in section
+
+
+def test_list_and_get_conversation():
+    a = _conv("trip-planning", "telegram")
+    b = _conv("db-work", "cli")
+    _msg(a, "2026-12-29T08:00:00", "plan a trip")
+    _msg(a, "2026-12-29T08:00:09", "sure", "assistant")
+    _msg(b, "2026-12-29T20:00:00", "fix sqlite")
+    _msg(b, "2026-12-28T20:00:00", "earlier")
+    day_index.save_keywords("2026-12-29", ["trip", "sqlite"], 3)
+
+    listing = ListConversationsTool.call(date="2026-12-29")
+    assert listing.index(f"[{b}] db-work (cli)") < listing.index(
+        f"[{a}] trip-planning (telegram): 2 messages"
+    )
+    assert "2026-12-29: trip, sqlite" in listing
+    assert "No conversations" in ListConversationsTool.call(date="2026-01-01")
+    assert "Error" in ListConversationsTool.call(date="yesterday")
+    ranged = ListConversationsTool.call(date="2026-12-29", end_date="2026-12-28")
+    assert f"[{b}]" in ranged and "2026-12-28 to 2026-12-29" in ranged
+
+    full = GetConversationTool.call(conversation_id=b)
+    assert "earlier" in full and "fix sqlite" in full
+    one_day = GetConversationTool.call(conversation_id=b, date="2026-12-29")
+    assert "fix sqlite" in one_day and "earlier" not in one_day
+    assert "no conversation" in GetConversationTool.call(conversation_id=999)
+
+
+def test_get_conversation_pages(monkeypatch):
+    monkeypatch.setattr("app.tools.conversation_history.PAGE_CHARS", 200)
+    c = _conv()
+    for i in range(10):
+        _msg(c, f"2026-12-29T08:00:0{i}", f"message number {i} " + "x" * 50)
+    first = GetConversationTool.call(conversation_id=c)
+    assert "message number 0" in first and "offset=" in first
+    nxt = int(first.rsplit("offset=", 1)[1].rstrip("."))
+    second = GetConversationTool.call(conversation_id=c, offset=nxt)
+    assert f"message number {nxt}" in second and "message number 0 " not in second
+
+
+def test_tools_are_read_only():
+    assert is_read_only("list_conversations")
+    assert is_read_only("get_conversation")
+
+
+def test_candidate_models(monkeypatch):
+    monkeypatch.setattr(day_indexer, "_rejected", set())
+    runtime.set("model", "main/model")
+    monkeypatch.setattr(config, "_config", {"base_url": "https://openrouter.ai/api/v1"})
+    models = day_indexer.candidate_models()
+    assert models[0] == day_indexer.CHEAP_MODELS["openrouter.ai"][0]
+    assert models[-1] == "main/model"
+    monkeypatch.setattr(config, "_config", {"base_url": "http://localhost:11434/v1"})
+    assert day_indexer.candidate_models() == ["main/model"]
+
+
+def test_parse_keywords_and_transcript(monkeypatch):
+    assert day_indexer.parse_keywords("Telegram Bot, restart\nSQLite") == [
+        "telegram bot",
+        "restart",
+        "sqlite",
+    ]
+    monkeypatch.setattr(day_indexer, "MAX_DAY_CHARS", 300)
+    msgs = [
+        {"conversation_id": 1, "role": "user", "content": f"m{i} " + "y" * 40}
+        for i in range(50)
+    ]
+    text = day_indexer.build_transcript(msgs)
+    assert len(text) <= 400 and "m0 " in text and "m49 " in text
+
+
+@pytest.mark.asyncio
+async def test_index_due_days_skips_rejected_model(monkeypatch):
+    monkeypatch.setattr(day_indexer, "_rejected", set())
+    runtime.set("model", "main/model")
+    monkeypatch.setattr(config, "_config", {"base_url": "https://openrouter.ai/api/v1"})
+    c = _conv()
+    _msg(c, "2026-12-01T10:00:00", "talk about sqlite wal")
+    _msg(c, "2026-12-01T10:00:01", "ok", "assistant")
+
+    bad = day_indexer.CHEAP_MODELS["openrouter.ai"][0]
+    req = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+
+    async def create(model, messages):
+        if model == bad:
+            raise openai.NotFoundError(
+                "no model", response=httpx.Response(404, request=req), body=None
+            )
+        assert "talk about sqlite wal" in messages[0]["content"]
+        return _chat("SQLite, WAL mode")
+
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(side_effect=create)
+    assert await day_indexer.index_due_days(client) == 1
+    assert day_index.keywords_for("2026-12-01") == "sqlite, wal mode"
+    assert bad in day_indexer._rejected
+    assert await day_indexer.index_due_days(client) == 0
+
+
+def test_schedule_does_nothing_until_enabled():
+    day_indexer.schedule()  # no loop, not enabled: must not raise
+    assert day_indexer._state.enabled is False
+
+
+@pytest.mark.asyncio
+async def test_schedule_runs_once_and_again(monkeypatch):
+    runs = []
+
+    async def fake_run():
+        runs.append(1)
+
+    monkeypatch.setattr(day_indexer._state, "enabled", True)
+    monkeypatch.setattr(day_indexer, "_run", fake_run)
+    monkeypatch.setattr(day_indexer._state, "task", None)
+    day_indexer.schedule()
+    day_indexer.schedule()  # while running: only marks it to go again
+    assert day_indexer._state.again is True
+    await day_indexer._state.task
+    assert runs == [1]

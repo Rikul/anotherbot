@@ -12,7 +12,7 @@ from . import config
 from .bg_server import start_server
 from .cli.cli import run_cli
 from .core import mcp_manager as mcp
-from .core import runtime
+from .core import day_indexer, runtime
 from .core.mcp_manager import initialize_mcp
 from .infra import restart, tracer
 from .infra.app_logging import log, setup_logging
@@ -111,6 +111,9 @@ async def main():
 
     try:
         await initialize_mcp()
+        if args.command == "background" or args.prompt is None:
+            # Keyword index of past conversation days (not for one-shot -p runs).
+            day_indexer.enable()
         if args.command == "cli":
             await run_cli(
                 max_iterations=args.max_iterations,

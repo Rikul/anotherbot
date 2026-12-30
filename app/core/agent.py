@@ -15,12 +15,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .. import config
+from ..infra import day_index
 from ..infra.app_logging import log
 from ..infra.conversations import current_dir
 from ..infra.memory_store import MAX_CORE_MEMORIES, MemoryStore, format_memory
 from ..infra.skills import skills_prompt_section
 from ..infra.tracer import Tracer, redact
-from . import runtime
+from . import day_indexer, runtime
 from .client import Client
 from .turn_context import CURRENT_AGENT
 
@@ -127,6 +128,7 @@ def get_default_sys_prompt(context: dict | None = None) -> str:
     sys_prompt += _tool_mode_section(ctx.get("tool_mode"), ctx.get("can_prompt", True))
     sys_prompt += skills_prompt_section()
     sys_prompt += _memories_section()
+    sys_prompt += day_index.prompt_section()
 
     log.info("Loaded system prompt: %s characters", len(sys_prompt))
     return sys_prompt
@@ -975,6 +977,7 @@ class ChatAgent(Agent):  # pylint: disable=abstract-method  # a base class
         self.store.touch(
             self.conversation_id, cwd=current_dir(), channel=self.channel_str
         )
+        day_indexer.schedule()
         return message_id, saved
 
     def _store_unfinished_turn(self, user_content: str, reply: str, **turn) -> None:

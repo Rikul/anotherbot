@@ -22,7 +22,7 @@ against ``tool_registry`` and checks every name when it is imported.
 TOOLSETS: dict[str, tuple[str, ...]] = {
     # Every built-in and MCP tool: the default for the CLI and the bot.
     "all": ("*", "mcp:*"),
-    # Read local files, directories and git, run nothing: no permission prompt
+    # Read local files, directories, git and past conversations, run nothing: no permission prompt
     # in the CLI. Must match the tools marked ``read_only`` (checked in tests).
     "read_only": (
         "read_file",
@@ -33,6 +33,8 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
         "git_diff",
         "git_log",
         "use_skill",
+        "list_conversations",
+        "get_conversation",
     ),
     "files": ("@read_only", "write_file"),
     "shell": ("bash",),

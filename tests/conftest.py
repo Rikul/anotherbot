@@ -1,7 +1,8 @@
 import pytest
 
 from app import config
-from app.infra import memory_store, restart, skills
+from app.core import day_indexer
+from app.infra import day_index, memory_store, restart, skills
 
 
 def pytest_collection_modifyitems(items):
@@ -12,6 +13,7 @@ def pytest_collection_modifyitems(items):
     with "cannot be called from a running event loop".
     """
     items.sort(key=lambda item: item.get_closest_marker("e2e") is not None)
+
 
 # Every env var app.config.load() reads. Cleared before each test so values from
 # the developer's shell or a .env file (load_dotenv runs when app.main is
@@ -54,3 +56,14 @@ def isolated_memory_db(monkeypatch, tmp_path_factory):
 def isolated_user_skills(monkeypatch, tmp_path_factory):
     """Point user skills at an empty temp dir, so ~/.anotherbot/skills can't leak in."""
     monkeypatch.setattr(skills, "USER_SKILLS_DIR", tmp_path_factory.mktemp("skills"))
+
+
+@pytest.fixture(autouse=True)
+def isolated_day_index(monkeypatch, tmp_path_factory):
+    """Point the conversation index at a temp db (the system prompt reads it on
+    every turn) and keep background keyword runs from starting."""
+    monkeypatch.setattr(
+        day_index, "DB_PATH", tmp_path_factory.mktemp("day_index") / "app.db"
+    )
+    monkeypatch.setattr(day_indexer, "enable", lambda: None)
+    monkeypatch.setattr(day_indexer, "_state", day_indexer._State())

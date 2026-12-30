@@ -34,6 +34,7 @@ def test_helper_toolset_is_the_old_allowlist():
     assert _HELPER_AGENT_TOOLS == {
         "read_file", "write_file", "bash", "list_dir", "glob", "grep",
         "git_status", "git_diff", "git_log", "web_fetch", "use_skill",
+        "list_conversations", "get_conversation",
         "calculator", "hackernews", "websearch_text", "websearch_images",
         "websearch_videos", "websearch_news", "websearch_books",
         "get_city_state", "get_datetime", "list_scheduled_tasks",
