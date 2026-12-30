@@ -51,8 +51,8 @@ CHEAP_MODELS: dict[str, tuple[str, ...]] = {
 CONCURRENCY = 4
 # Transcript sent for one day: each message cut to this many characters, and
 # the whole day to MAX_DAY_CHARS (messages spread evenly across the day).
-MAX_MESSAGE_CHARS = 300
-MAX_DAY_CHARS = 12_000
+MAX_MESSAGE_CHARS = 1_000
+MAX_DAY_CHARS = 32_000
 
 # A day that fails (error, empty reply, no keywords) waits before it is tried
 # again: RETRY_BASE_SECS, doubling per failure up to RETRY_MAX_SECS (kept in
