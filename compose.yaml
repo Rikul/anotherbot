@@ -11,8 +11,10 @@
 # by the app, so an empty token simply means "that channel is off".
 #
 # Note: the app also loads $ANOTHERBOT_HOME/.env (/data/.env in the container), which
-# compose never sees. Handy for secrets you don't want in the repo checkout; it cannot
-# set ANOTHERBOT_HOME itself (that one is read at import time). With the default named
+# compose never sees. Handy for secrets you don't want in the repo checkout, but it
+# never overrides a variable already in the container's environment, even an empty
+# one, so it only works for variables left commented out below (the API key and bot
+# tokens). It cannot set ANOTHERBOT_HOME either (that one is read at import time). With the default named
 # volume, create it with: docker compose exec anotherbot sh -c 'cat > /data/.env'
 # (or use the bind mount below, where it is ~/.anotherbot/.env on the host).
 
@@ -52,10 +54,12 @@ services:
       MAX_ITERATIONS: ${MAX_ITERATIONS:-1024}
 
       # --- Channels: a token enables that channel, empty/unset leaves it off ---
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      # The tokens are secrets: like LLM_API_KEY they come from .env (env_file) and are
+      # left commented so /data/.env can set them too.
+      # TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       # Comma-separated Telegram user IDs allowed to talk to the bot.
       TELEGRAM_ALLOW_FROM: ${TELEGRAM_ALLOW_FROM:-}
-      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      # DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
       # Comma-separated Discord user IDs; empty = allow all.
       DISCORD_ALLOW_FROM: ${DISCORD_ALLOW_FROM:-}
 
