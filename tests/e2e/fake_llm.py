@@ -12,7 +12,8 @@ the next scripted step:
     step.release()
 
 Auto-naming requests (sent after a conversation's first turn) are answered
-with a fixed title and don't use a step. A request with no step left, or a
+with a fixed title, and day keyword requests with fixed keywords; neither
+uses a step. A request with no step left, or a
 step no request used, fails the test: ``FakeLLM.check()`` raises in teardown.
 """
 
@@ -26,6 +27,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 AUTO_NAME_PREFIX = "Summarize this conversation in 4-6 words"
 AUTO_NAME_TITLE = "test conversation"
+# Day keyword requests (app.core.day_indexer, after turns) get fixed keywords.
+KEYWORDS_PREFIX = "Below are the messages a user exchanged with their assistant on"
+KEYWORDS_REPLY = "testing, keywords"
 
 # How long a held step waits for release before giving up (keeps a broken
 # test from hanging the server thread forever).
@@ -173,6 +177,8 @@ class FakeLLM:
         last = messages[-1].get("content") if messages else ""
         if isinstance(last, str) and last.startswith(AUTO_NAME_PREFIX):
             return 200, _completion(AUTO_NAME_TITLE)
+        if isinstance(last, str) and last.startswith(KEYWORDS_PREFIX):
+            return 200, _completion(KEYWORDS_REPLY)
         self.requests.append(body)
         try:
             step = self._steps.get_nowait()

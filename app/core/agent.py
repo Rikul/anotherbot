@@ -15,12 +15,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .. import config
+from ..infra import day_index
 from ..infra.app_logging import log
 from ..infra.conversations import current_dir
 from ..infra.memory_store import MAX_CORE_MEMORIES, MemoryStore, format_memory
 from ..infra.skills import skills_prompt_section
 from ..infra.tracer import Tracer, redact
-from . import runtime
+from . import day_indexer, runtime
 from .client import Client
 from .turn_context import CURRENT_AGENT
 
@@ -90,7 +91,9 @@ def get_default_sys_prompt(context: dict | None = None) -> str:
     Args:
         context: optional ``channel``, ``conversation_id`` and
             ``conversation_name`` to include, and ``tool_mode``: the mode name
-            when the agent's tools are restricted (see ``_tool_mode_section``).
+            when the agent's tools are restricted (see ``_tool_mode_section``),
+            and ``conversation_tools``: False when the agent can't call
+            ``list_conversations``/``get_conversation``.
     """
     ctx = context or {}
     channel = ctx.get("channel", "cli")
@@ -127,6 +130,7 @@ def get_default_sys_prompt(context: dict | None = None) -> str:
     sys_prompt += _tool_mode_section(ctx.get("tool_mode"), ctx.get("can_prompt", True))
     sys_prompt += skills_prompt_section()
     sys_prompt += _memories_section()
+    sys_prompt += day_index.prompt_section(ctx.get("conversation_tools", True))
 
     log.info("Loaded system prompt: %s characters", len(sys_prompt))
     return sys_prompt
@@ -340,6 +344,13 @@ class Agent(ABC):
         """This agent's mode name when its tools are restricted, else None."""
         # The tools only: whether prompts are on is no concern of the model's.
         return None if "all" in self.toolsets else mode_name(self.toolsets)
+
+    def has_conversation_tools(self) -> bool:
+        """Whether this agent's toolsets include the conversation-history tools."""
+        from .tool_calls import resolve_toolset  # pylint: disable=import-outside-toplevel
+
+        names, _ = resolve_toolset(*self.toolsets)
+        return {"list_conversations", "get_conversation"} <= set(names)
 
     def _trim_messages(self) -> None:
         if len(self.messages) > MAX_CONTEXT_MESSAGES:
@@ -975,6 +986,7 @@ class ChatAgent(Agent):  # pylint: disable=abstract-method  # a base class
         self.store.touch(
             self.conversation_id, cwd=current_dir(), channel=self.channel_str
         )
+        day_indexer.schedule()
         return message_id, saved
 
     def _store_unfinished_turn(self, user_content: str, reply: str, **turn) -> None:

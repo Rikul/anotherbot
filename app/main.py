@@ -6,15 +6,16 @@ import argparse
 import asyncio
 import logging
 import os
+import sqlite3
 from pathlib import Path
 
 from . import config
 from .bg_server import start_server
 from .cli.cli import run_cli
 from .core import mcp_manager as mcp
-from .core import runtime
+from .core import day_indexer, runtime
 from .core.mcp_manager import initialize_mcp
-from .infra import restart, tracer
+from .infra import day_index, restart, tracer
 from .infra.app_logging import log, setup_logging
 from .infra.setup import ensure_home_dir
 
@@ -111,6 +112,15 @@ async def main():
 
     try:
         await initialize_mcp()
+        # Every system prompt reads the date index, -p runs too: its first
+        # build (CREATE INDEX over all messages) runs here, off the loop.
+        try:
+            await asyncio.to_thread(day_index.ensure_schema)
+        except sqlite3.Error as e:  # optional: the app runs without the index
+            log.warning("Could not prepare the conversation date index: %s", e)
+        if args.command == "background" or args.prompt is None:
+            # Keyword generation for past days (not for one-shot -p runs).
+            day_indexer.enable()
         if args.command == "cli":
             await run_cli(
                 max_iterations=args.max_iterations,

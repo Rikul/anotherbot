@@ -12,6 +12,7 @@ from ..infra.app_logging import log
 from ..infra.helpers import trunc_str_with_ellipsis
 from ..tools.bash import BashTool
 from ..tools.calculator import CalculatorTool
+from ..tools.conversation_history import GetConversationTool, ListConversationsTool
 from ..tools.fs_search import GlobTool, GrepTool, ListDirTool
 from ..tools.get_city_state import GetCityState
 from ..tools.get_datetime import GetDateTime
@@ -54,6 +55,8 @@ tool_registry = {
     "git_log": GitLogTool,
     "web_fetch": WebFetchTool,
     "use_skill": UseSkillTool,
+    "list_conversations": ListConversationsTool,
+    "get_conversation": GetConversationTool,
     "todo_add": TodoAddTool,
     "todo_list": TodoListTool,
     "todo_update": TodoUpdateTool,
