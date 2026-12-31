@@ -15,8 +15,9 @@
 # never overrides a variable already in the container's environment, even an empty
 # one, so it only works for variables left commented out below (the API key, bot
 # tokens and allow lists). It cannot set ANOTHERBOT_HOME either (that one is read at
-# import time). With the default named volume, create it with:
-#   docker compose exec anotherbot sh -c 'cat > /data/.env'
+# import time). With the default named volume, create it and restart to load it:
+#   docker compose exec -T anotherbot sh -c 'cat > /data/.env' < my-secrets.env
+#   docker compose restart anotherbot
 # (or use the bind mount below, where it is ~/.anotherbot/.env on the host).
 
 services:
@@ -83,7 +84,9 @@ services:
     volumes:
       - anotherbot-data:/data
       # Or share the host's data dir instead (same app.db and skills as the host CLI;
-      # commands in its mcp_servers.json must exist in the container):
+      # commands in its mcp_servers.json must exist in the container). It replaces the
+      # named volume: comment out anotherbot-data:/data above first, as two mounts on
+      # /data fail.
       # - ~/.anotherbot/:/data
 
 volumes:
