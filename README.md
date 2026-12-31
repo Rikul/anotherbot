@@ -12,7 +12,7 @@ A Python-based AI agent that can execute prompts, interact with the filesystem, 
 - **Tool Calling**: File I/O, shell commands, web fetch, web search (text/images/video/news/books), calculator, Hacker News, todo list
 - **Skills**: Step-by-step guides the agent loads on demand — `browser` (Playwright), `code-review`, `planning`, `long-tasks` — plus your own in `~/.anotherbot/skills/`; run one with `/<skill> [request]`
 - **Persistent History**: Per-channel SQLite message history at `~/.anotherbot/app.db` (shared with scheduled tasks)
-- **Conversation Index**: Every day you talked to the bot (any channel) gets up to 10 keywords, made in the background by a cheap model, and the whole list goes in the system prompt, so the bot knows when something was discussed; it reads those days with `list_conversations` and `get_conversation`. Existing history is indexed on first start
+- **Conversation Index**: Every day you talked to the bot (any channel) gets up to 5 keywords, made in the background by a cheap model, and the whole list goes in the system prompt, so the bot knows when something was discussed; it reads those days with `list_conversations` and `get_conversation`. Existing history is indexed on first start
 
 
 ## Prerequisites
