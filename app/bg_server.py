@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import os
 import signal
+from dataclasses import dataclass
 
 from . import config
 from .channels.channel import Channel, ChannelType
@@ -13,6 +14,15 @@ from .core.background_agent import BackgroundAgent
 from .core.scheduled_tasks import ScheduledTasks
 from .infra import restart
 from .infra.app_logging import log
+
+
+@dataclass(frozen=True)
+class WebSettings:
+    """Web channel settings that replace the configured ones (the desktop app's own server)."""
+
+    host: str
+    port: int
+    password: str | None
 
 
 def telegram_channel_agent() -> tuple[
@@ -78,11 +88,13 @@ def discord_channel_agent() -> tuple[
     return discord_channel, discord_agent, discord_mq
 
 
-def web_channel_agent() -> tuple[
-    Channel | None, BackgroundAgent | None, MessageQueue | None
-]:
+def web_channel_agent(
+    settings: WebSettings | None = None,
+) -> tuple[Channel | None, BackgroundAgent | None, MessageQueue | None]:
     """Create and start the web channel and its agent if configured; otherwise return Nones.
 
+    ``settings`` replaces the configured host, port and password and starts the
+    channel even when ``WEBSOCKET_HOST`` is unset (the desktop app's server).
     If the web channel refuses to start (exposed without ``WEB_PASSWORD``) it is
     skipped with an error log, so the other channels still run.
     """
@@ -90,16 +102,20 @@ def web_channel_agent() -> tuple[
     web_agent = None
     web_mq = None
 
-    if config.get("websocket"):
+    if settings is not None or config.get("websocket"):
         from .channels.web_channel import WebChannel  # pylint: disable=import-outside-toplevel  # only load configured channels' deps
 
-        ws_config = config.get("websocket")
-        ws_host = ws_config.get("HOST", "127.0.0.1")
-        ws_port = ws_config.get("PORT", 8765)
-        log.info("Starting web channel on %s:%s", ws_host, ws_port)
+        if settings is None:
+            ws_config = config.get("websocket")
+            settings = WebSettings(
+                host=ws_config.get("HOST", "127.0.0.1"),
+                port=ws_config.get("PORT", 8765),
+                password=config.get("web_password"),
+            )
+        log.info("Starting web channel on %s:%s", settings.host, settings.port)
         web_mq = MessageQueue()
         web_channel = WebChannel(
-            web_mq, host=ws_host, port=ws_port, password=config.get("web_password")
+            web_mq, host=settings.host, port=settings.port, password=settings.password
         )
         try:
             web_channel.start()
@@ -127,13 +143,33 @@ def _write_pid_file() -> None:
         log.warning("Could not write PID file: %s", e)
 
 
-async def start_server() -> None:
+def _channel_setups(
+    desktop_web: WebSettings | None,
+) -> dict[str, tuple[Channel | None, BackgroundAgent | None, MessageQueue | None]]:
+    """Create every channel to run, keyed by channel name (all Nones when unconfigured)."""
+    if desktop_web is not None:
+        return {ChannelType.WEB.value: web_channel_agent(desktop_web)}
+    return {
+        ChannelType.TELEGRAM.value: telegram_channel_agent(),
+        ChannelType.DISCORD.value: discord_channel_agent(),
+        ChannelType.WEB.value: web_channel_agent(),
+    }
+
+
+async def start_server(desktop_web: WebSettings | None = None) -> None:
     """Run all configured channels, their agents and the task scheduler.
 
     Runs until cancelled or until a restart is requested (``/restart`` or
     SIGHUP); in the latter case it returns once running turns have finished
     and ``app.main`` re-executes the process. Returns immediately (after
     logging an error) if no channel is usable.
+
+    With ``desktop_web`` (the desktop app, ``app.desktop``) only the web channel
+    runs, with those settings, and no task scheduler: a Telegram or Discord bot
+    would clash with a background server using the same token, and two
+    schedulers on one database would both run each due task. It runs in a worker thread there,
+    so it writes no PID file (``anbot.sh restart`` must not signal the desktop app)
+    and installs no SIGHUP handler (only the main thread can).
     """
     log.info("Starting server...")
 
@@ -145,29 +181,32 @@ async def start_server() -> None:
 
     # Keys must be the string values: ScheduledTasks looks channels up by the
     # task's delivery_channel string (e.g. "telegram"), and ChannelType is a plain Enum.
-    channel_setups = {
-        ChannelType.TELEGRAM.value: telegram_channel_agent(),
-        ChannelType.DISCORD.value: discord_channel_agent(),
-        ChannelType.WEB.value: web_channel_agent(),
-    }
-
     active_channels = {
-        name: s for name, s in channel_setups.items() if s[0] is not None
+        name: s for name, s in _channel_setups(desktop_web).items() if s[0] is not None
     }
     if not active_channels:
         log.error("No channels configured, exiting...")
         return
 
-    channels = {name: ch for name, (ch, _, _) in active_channels.items()}
     mqs = {name: mq for name, (_, _, mq) in active_channels.items()}
-    tasks = ScheduledTasks(mqs=mqs, channels=channels)
-
-    coros = [tasks.run()]
+    coros = []
+    if desktop_web is None:
+        # The desktop app runs no scheduler: a background server on the same
+        # data dir would run each due task too, and one meant for Telegram or
+        # Discord would be run (and a one-shot deleted) with no channel for it.
+        coros.append(
+            ScheduledTasks(
+                mqs=mqs,
+                channels={name: ch for name, (ch, _, _) in active_channels.items()},
+            ).run()
+        )
     for ch, agent, mq in active_channels.values():
         coros += [ch.run_polling(), agent.process_incoming(), mq.process_outgoing()]
 
-    _write_pid_file()
-    previous_sighup = restart.install_sighup_handler(asyncio.get_running_loop())
+    previous_sighup = None
+    if desktop_web is None:
+        _write_pid_file()
+        previous_sighup = restart.install_sighup_handler(asyncio.get_running_loop())
 
     existing = asyncio.all_tasks()
     server = asyncio.ensure_future(asyncio.gather(*coros))
@@ -192,6 +231,12 @@ async def start_server() -> None:
     finally:
         restart_wait.cancel()
         server.cancel()
+        # Let the channels finish shutting down (uvicorn closes its WebSockets)
+        # before the event loop cancels whatever is left, for at most 15 s: the
+        # desktop app stops the server this way when its window closes.
+        await asyncio.wait({server, *children}, timeout=15)
+        if server.done() and not server.cancelled():
+            server.exception()  # retrieved, so it isn't logged as never retrieved
         # On restart the handler stays until exec_restart(), so a second
         # SIGHUP during shutdown can't kill the bot.
         if previous_sighup is not None and not restart.requested():

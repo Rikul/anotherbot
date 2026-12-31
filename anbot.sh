@@ -3,6 +3,7 @@
 #
 #   ./anbot.sh [options]              CLI agent (interactive terminal UI, or -p)
 #   ./anbot.sh [options] background   Telegram / Discord / web UI server
+#   ./anbot.sh [options] desktop      web UI in a desktop window (app/desktop.py)
 #   ./anbot.sh restart                restart the running background server
 #
 # Anything other than `restart` is passed to `python -m app.main` unchanged.

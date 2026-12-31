@@ -397,3 +397,130 @@ async def test_sighup_requests_restart():
             signal.signal(signal.SIGHUP, previous)
 
     assert restart.requested()
+
+
+# --- desktop app's server ---
+
+
+def test_web_settings_replace_the_configured_web_channel(monkeypatch):
+    """The desktop app's settings start the web channel even with WEBSOCKET_HOST unset."""
+    from app import config
+    from app.bg_server import WebSettings, web_channel_agent
+
+    config.load()
+    settings = WebSettings(host="127.0.0.1", port=4321, password="secret")
+    with patch("app.bg_server.BackgroundAgent"):
+        channel, _, _ = web_channel_agent(settings)
+    assert (channel.host, channel.port, channel.password) == (
+        "127.0.0.1",
+        4321,
+        "secret",
+    )
+
+
+@pytest.mark.asyncio
+async def test_desktop_server_runs_only_the_web_channel(monkeypatch):
+    """No bots or scheduler (they'd clash with a background server), no PID file, no SIGHUP."""
+    from app.bg_server import WebSettings
+
+    mock_config = _make_config(telegram_token="t", discord_token="d")
+    web = (MagicMock(), MagicMock(), MagicMock())
+    with (
+        patch("app.bg_server.config", mock_config),
+        patch("app.bg_server.os.chdir"),
+        patch("app.bg_server.telegram_channel_agent") as tg,
+        patch("app.bg_server.discord_channel_agent") as dc,
+        patch("app.bg_server.web_channel_agent", return_value=web) as wc,
+        patch("app.bg_server.ScheduledTasks") as scheduler,
+        patch("app.bg_server._write_pid_file") as pid,
+        patch("app.bg_server.restart.install_sighup_handler") as sighup,
+        patch("asyncio.gather", AsyncMock()),
+    ):
+        settings = WebSettings(host="127.0.0.1", port=1, password="p")
+        await start_server(desktop_web=settings)
+
+    wc.assert_called_once_with(settings)
+    tg.assert_not_called()
+    dc.assert_not_called()
+    pid.assert_not_called()
+    sighup.assert_not_called()
+    scheduler.assert_not_called()  # the background server's job
+
+
+@pytest.mark.asyncio
+async def test_cancelled_server_waits_for_channels_to_shut_down():
+    """Cancelling start_server lets each channel finish its shutdown (uvicorn closing WebSockets)."""
+    import asyncio
+
+    finished = []
+
+    async def channel():
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await asyncio.sleep(0.05)  # graceful shutdown
+            finished.append(True)
+            raise
+
+    web = (MagicMock(), MagicMock(), MagicMock())
+    web[0].run_polling = channel
+    web[1].process_incoming = AsyncMock()
+    web[2].process_outgoing = AsyncMock()
+    tasks = MagicMock()
+    tasks.return_value.run = AsyncMock()
+    from app.bg_server import WebSettings
+
+    with (
+        patch("app.bg_server.os.chdir"),
+        patch("app.bg_server.web_channel_agent", return_value=web),
+        patch("app.bg_server.ScheduledTasks", tasks),
+    ):
+        server = asyncio.ensure_future(
+            start_server(desktop_web=WebSettings("127.0.0.1", 1, "p"))
+        )
+        await asyncio.sleep(0.05)
+        server.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await server
+    assert finished == [True]
+
+
+@pytest.mark.asyncio
+async def test_shutdown_wait_is_bounded(monkeypatch):
+    """A channel that ignores cancellation can't hang start_server's shutdown."""
+    import asyncio
+
+    from app.bg_server import WebSettings
+
+    release = asyncio.Event()
+
+    async def stubborn():
+        while not release.is_set():
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                pass  # ignores the cancel
+
+    web = (MagicMock(), MagicMock(), MagicMock())
+    web[0].run_polling = stubborn
+    web[1].process_incoming = AsyncMock()
+    web[2].process_outgoing = AsyncMock()
+    real_wait = asyncio.wait
+
+    async def short_wait(fs, timeout=None, **kw):
+        return await real_wait(fs, timeout=0.1 if timeout else None, **kw)
+
+    with (
+        patch("app.bg_server.os.chdir"),
+        patch("app.bg_server.web_channel_agent", return_value=web),
+        patch("app.bg_server.asyncio.wait", short_wait),
+    ):
+        server = asyncio.ensure_future(
+            start_server(desktop_web=WebSettings("127.0.0.1", 1, "p"))
+        )
+        await asyncio.sleep(0.05)
+        server.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(server, 2)
+    release.set()
+    await asyncio.sleep(0)
