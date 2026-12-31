@@ -6,8 +6,8 @@
 # Every variable the app understands is listed under `environment`. Values are written
 # as ${VAR:-default}: compose fills them in from the repo-root .env (see env_file too)
 # and falls back to the app's own default when the variable isn't set (except
-# MAX_ITERATIONS, raised to 1024 for the container), so a value in .env still wins. Uncomment or edit a line to
-# pin a value in the container — `environment` beats env_file. Empty values are ignored
+# MAX_ITERATIONS, raised to 1024 for the container), so a value in .env still wins.
+# Uncomment or edit a line to pin a value in the container — `environment` beats env_file. Empty values are ignored
 # by the app, so an empty token simply means "that channel is off".
 #
 # Note: the app also loads $ANOTHERBOT_HOME/.env (/data/.env in the container), which
