@@ -28,7 +28,7 @@ from .app_logging import log
 # Default database. Read at call time so tests can point it at a temp file.
 DB_PATH: Path = APP_DB
 
-MAX_KEYWORDS = 10
+MAX_KEYWORDS = 5
 MAX_KEYWORD_CHARS = 40
 MAX_KEYWORD_WORDS = 4
 # Characters a keyword may not keep (everything but letters, digits, spaces
