@@ -174,7 +174,7 @@ def build_transcript(messages: list[dict]) -> str:
     """The day's messages as ``[conv N] role: text`` lines within MAX_DAY_CHARS."""
     lines = [
         f"[conv {m['conversation_id']}] {m['role']}: "
-        + " ".join(m["content"].split())[:MAX_MESSAGE_CHARS]
+        + " ".join((m["content"] or "").split())[:MAX_MESSAGE_CHARS]
         for m in messages
     ]
     total = sum(len(line) + 1 for line in lines)
@@ -271,7 +271,15 @@ async def index_due_days(client) -> int:
             if stopped[0]:
                 _state.untried = True
                 return False  # the run has given up
-            if not await asyncio.to_thread(day_index.claim_day, day, _OWNER):
+            try:
+                claimed = await asyncio.to_thread(day_index.claim_day, day, _OWNER)
+            except sqlite3.Error as e:
+                # E.g. "database is locked": retry this day later rather than
+                # failing the whole gather while sibling days keep running.
+                _note_failure(day)
+                log.warning("Could not claim %s for keyword indexing: %s", day, e)
+                return False
+            if not claimed:
                 return False  # another process is indexing it
             try:
                 stored = await index_day(client, day)

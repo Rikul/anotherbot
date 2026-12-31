@@ -713,3 +713,33 @@ def test_a_future_date_is_indexed_like_today():
 def test_request_level_not_supported_keeps_the_model():
     hit = day_indexer._UNKNOWN_MODEL.search
     assert not hit("model foo/bar is not supported for this request")
+
+
+def test_transcript_tolerates_null_content():
+    text = day_indexer.build_transcript(
+        [{"conversation_id": 1, "role": "user", "content": None}]
+    )
+    assert text == "[conv 1] user: "
+
+
+@pytest.mark.asyncio
+async def test_claim_error_fails_only_that_day(monkeypatch):
+    runtime.set("model", "main/model")
+    monkeypatch.setattr(config, "_config", {"base_url": "http://localhost/v1"})
+    c = _conv()
+    for d in ("2026-05-01", "2026-05-02"):
+        _msg(c, f"{d}T10:00:00", "a")
+    real = day_index.claim_day
+
+    def claim(day, owner, now=None):
+        if day == "2026-05-02":
+            raise sqlite3.OperationalError("database is locked")
+        return real(day, owner, now)
+
+    monkeypatch.setattr(day_index, "claim_day", claim)
+    reply = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="topic"))]
+    )
+    client = _client(lambda **kw: reply)
+    assert await day_indexer.index_due_days(client) == 1
+    assert "2026-05-02" in day_indexer._state.failures
