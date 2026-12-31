@@ -12,6 +12,7 @@ from app.desktop import (
     free_port,
     is_own_login_page,
     login_script,
+    window_size,
     wait_until_serving,
 )
 
@@ -105,3 +106,20 @@ def test_login_is_only_sent_to_our_own_server():
     assert not is_own_login_page("https://example.com/login", base)
     assert not is_own_login_page("http://127.0.0.1:4321/", base)
     assert not is_own_login_page(None, base)
+
+
+class _Screen:
+    def __init__(self, width, height):
+        self.width, self.height = width, height
+
+
+def test_window_starts_larger_on_windows():
+    assert window_size("win32") == (1440, 960)
+    assert window_size("linux") == (1100, 800)
+    assert window_size("darwin") == (1100, 800)
+
+
+def test_window_fits_a_small_screen():
+    assert window_size("win32", [_Screen(1366, 768)]) == (1229, 691)
+    assert window_size("win32", [_Screen(2560, 1440)]) == (1440, 960)
+    assert window_size("win32", [_Screen(400, 300)]) == (480, 400)  # minimum size

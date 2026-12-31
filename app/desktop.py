@@ -17,6 +17,7 @@ pywebview is an optional dependency: ``uv sync --extra desktop``.
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import secrets
 import socket
@@ -33,6 +34,12 @@ from .infra.app_logging import log
 
 HOST = "127.0.0.1"
 WINDOW_TITLE = "anotherbot"
+# Starting window sizes. Windows gets more room: 1100x800 felt cramped there.
+WINDOW_SIZE = (1100, 800)
+WINDOWS_WINDOW_SIZE = (1440, 960)
+MIN_WINDOW_SIZE = (480, 400)
+# A starting size never covers more of the screen than this.
+SCREEN_FRACTION = 0.9
 # How long to wait for the server (imports, MCP servers) before giving up.
 READY_TIMEOUT_SECS = 120
 # How long closing the window waits for the server to shut down (channels get
@@ -81,8 +88,8 @@ def wait_until_serving(
                 return True
         except urllib.error.HTTPError:
             return True  # the server answered, just not with 2xx
-        except OSError:
-            time.sleep(0.1)
+        except (OSError, http.client.HTTPException):
+            time.sleep(0.1)  # not up yet, or something that isn't HTTP
     return False
 
 
@@ -152,12 +159,38 @@ def is_own_login_page(url: str | None, base_url: str) -> bool:
     return (page.scheme, page.netloc, page.path) == (own.scheme, own.netloc, "/login")
 
 
+def window_size(platform: str, screens=()) -> tuple[int, int]:
+    """The window's starting size: larger on Windows, at most 90% of the first screen."""
+    width, height = WINDOWS_WINDOW_SIZE if platform == "win32" else WINDOW_SIZE
+    if screens:
+        screen = screens[0]
+        width = min(width, int(screen.width * SCREEN_FRACTION))
+        height = min(height, int(screen.height * SCREEN_FRACTION))
+    return max(width, MIN_WINDOW_SIZE[0]), max(height, MIN_WINDOW_SIZE[1])
+
+
+def _screens(webview) -> list:
+    """The screens, on Windows only (elsewhere asking would pick a GUI before
+    ``webview.start(gui=…)`` does); empty if they can't be read."""
+    if sys.platform != "win32":
+        return []
+    try:
+        return list(webview.screens)
+    except Exception:  # pylint: disable=broad-exception-caught  # sizing falls back to the default
+        return []
+
+
 def _show_window(webview, settings: WebSettings, base_url: str, server, keep) -> None:
     """Create the window, hand it to ``keep``, and run the GUI until it closes."""
     # Export and trajectory downloads are links to the server.
     webview.settings["ALLOW_DOWNLOADS"] = True
+    width, height = window_size(sys.platform, _screens(webview))
     window = webview.create_window(
-        WINDOW_TITLE, f"{base_url}/login", width=1100, height=800, min_size=(480, 400)
+        WINDOW_TITLE,
+        f"{base_url}/login",
+        width=width,
+        height=height,
+        min_size=MIN_WINDOW_SIZE,
     )
     keep(window)
 
