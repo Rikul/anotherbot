@@ -1,7 +1,24 @@
 # Usage:
-#   cp app/.env.example .env    # set LLM_API_KEY and any channel tokens
+#   cp app/.env.example .env    # set LLM_API_KEY, WEB_PASSWORD and any channel tokens
 #   docker compose up -d --build
 #   open http://localhost:8765  (or the WEBSOCKET_PORT you set in .env)
+#
+# Every variable the app understands is listed under `environment`. Values are written
+# as ${VAR:-default}: compose fills them in from the repo-root .env (see env_file too)
+# and falls back to the app's own default when the variable isn't set (except
+# MAX_ITERATIONS, raised to 1024 for the container), so a value in .env still wins.
+# Uncomment or edit a line to pin a value in the container — `environment` beats env_file. Empty values are ignored
+# by the app, so an empty token simply means "that channel is off".
+#
+# Note: the app also loads $ANOTHERBOT_HOME/.env (/data/.env in the container), which
+# compose never sees. Handy for secrets you don't want in the repo checkout, but it
+# never overrides a variable already in the container's environment, even an empty
+# one, so it only works for variables left commented out below (the API key, bot
+# tokens and allow lists). It cannot set ANOTHERBOT_HOME either (that one is read at
+# import time). With the default named volume, create it and restart to load it:
+#   docker compose exec -T anotherbot sh -c 'cat > /data/.env' < my-secrets.env
+#   docker compose restart anotherbot
+# (or use the bind mount below, where it is ~/.anotherbot/.env on the host).
 
 services:
   anotherbot:
@@ -12,16 +29,66 @@ services:
       - path: .env
         required: false
     environment:
-      # Always win over .env — values meant for running locally would break the container.
+      # --- Always win over .env — values meant for running locally would break the container.
+      # Data dir: app.db, logs/app.log, uploads, trace, skills, cli_history, mcp_servers.json
       ANOTHERBOT_HOME: /data
       WEBSOCKET_HOST: 0.0.0.0
-      # Default login so the web UI starts; set WEB_PASSWORD in .env to change it.
-      WEB_PASSWORD: ${WEB_PASSWORD:-botpassword}
+      # Only used to describe the shell in the agent's system prompt. Fixed, not
+      # ${SHELL:-...}: compose would take the host's own $SHELL (e.g. /bin/zsh),
+      # which isn't in the image.
+      SHELL: /bin/bash
+
+      # --- Web UI ---
+      # Required: compose refuses to start without it, so the UI (published on every
+      # interface) never runs with a known password. Set it in .env or the shell.
+      WEB_PASSWORD: ${WEB_PASSWORD:?set WEB_PASSWORD in .env to a long password for the web UI}
+      # Keep in sync with the published port below.
+      WEBSOCKET_PORT: ${WEBSOCKET_PORT:-8765}
+
+      # --- LLM provider (LLM_API_KEY is the only required variable) ---
+      # WARNING: LLM_API_KEY is a secret. Leave it commented and pass it via .env
+      # (excluded from the image by .dockerignore), the shell, or a docker secret —
+      # do not commit a real key here or bake it into the image.
+      # LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://openrouter.ai/api/v1}
+      LLM_MODEL: ${LLM_MODEL:-deepseek/deepseek-v4.1-flash}
+      # Max agentic loop iterations per message. Deliberately above the app's own
+      # default of 250; set MAX_ITERATIONS in .env to change it.
+      MAX_ITERATIONS: ${MAX_ITERATIONS:-1024}
+
+      # --- Channels: a token enables that channel, empty/unset leaves it off ---
+      # Tokens and allow lists come from .env (env_file) and are left commented so
+      # /data/.env can set them too (a token there with its allow list here ignored
+      # would leave Discord open to everyone).
+      # TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      # Comma-separated Telegram user IDs allowed to talk to the bot.
+      # TELEGRAM_ALLOW_FROM: ${TELEGRAM_ALLOW_FROM:-}
+      # DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      # Comma-separated Discord user IDs; empty = allow all.
+      # DISCORD_ALLOW_FROM: ${DISCORD_ALLOW_FROM:-}
+
+      # --- Runtime ---
+      # Time zone for the bot's clock and log timestamps, e.g. America/Chicago.
+      TZ: ${TZ:-UTC}
+      # Browser skill only (its scripts run in this container; the image ships no
+      # Chromium, so install it first): point at an existing Chromium instead of
+      # Playwright's bundled build. The container runs as root, so Chromium's sandbox
+      # is already disabled; CHROMIUM_NO_SANDBOX=1 only matters if you run it as
+      # another user.
+      CHROMIUM_PATH: ${CHROMIUM_PATH:-}
+      CHROMIUM_NO_SANDBOX: ${CHROMIUM_NO_SANDBOX:-}
+      # Not listed: GIT_PAGER/PAGER/GIT_TERMINAL_PROMPT/GIT_OPTIONAL_LOCKS — the git
+      # tools set these for their own subprocesses, so overriding them here has no effect.
     ports:
       # Same port on both sides, so WEBSOCKET_PORT in .env changes the listen and published port together.
       - "${WEBSOCKET_PORT:-8765}:${WEBSOCKET_PORT:-8765}"
     volumes:
       - anotherbot-data:/data
+      # Or share the host's data dir instead (same app.db and skills as the host CLI;
+      # commands in its mcp_servers.json must exist in the container). It replaces the
+      # named volume: comment out anotherbot-data:/data above first, as two mounts on
+      # /data fail.
+      # - ~/.anotherbot/:/data
 
 volumes:
   anotherbot-data:
