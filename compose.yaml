@@ -15,7 +15,8 @@
 # never overrides a variable already in the container's environment, even an empty
 # one, so it only works for variables left commented out below (the API key, bot
 # tokens and allow lists). It cannot set ANOTHERBOT_HOME either (that one is read at
-# import time). With the default named volume, create it with: docker compose exec anotherbot sh -c 'cat > /data/.env'
+# import time). With the default named volume, create it with:
+#   docker compose exec anotherbot sh -c 'cat > /data/.env'
 # (or use the bind mount below, where it is ~/.anotherbot/.env on the host).
 
 services:
